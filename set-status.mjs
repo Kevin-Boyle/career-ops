@@ -119,6 +119,11 @@ import { fileURLToPath } from 'url';
 import { createHash } from 'node:crypto';
 import { extractTrackerReportNumbers, parseMarkdownLinks, soleMarkdownLink, resolveColumns, parseTrackerRow, normalizeTextKey, splitTrackerCells, trackerRowSeparator, trackerRowIdentity } from './tracker-parse.mjs';
 import { roleFuzzyMatch } from './role-matcher.mjs';
+// --url (local patch): merge-tracker's URL-cell writer and the URL key, loaded
+// only when --url is passed so an ordinary status change imports nothing new.
+const wantsUrl = process.argv.includes('--url');
+const formatUrlCell = wantsUrl ? (await import('./merge-tracker.mjs')).formatUrlCell : null;
+const normalizeUrl = wantsUrl ? (await import('./url-key.mjs')).normalizeUrl : null;
 import { localToday } from './lib/local-today.mjs';
 import {
   resolveTrackerPath, writeFileAtomic, loadCanonicalStates, resolveCanonicalState, stripStatusDecoration, statusTextAfterDate, statusDateInCell,
@@ -165,6 +170,8 @@ const USAGE = `Usage: node set-status.mjs <tracker#|company> <state> [--note "..
   --note "..."       Append to the Notes cell ("; "-separated, idempotent)
   --note=VALUE       Pass a literal note, including text beginning with --
   --replace-note "OLD" Replace whole OLD notes with --note text; fail if neither is present
+  --url URL          Replace the posting URL cell (e.g. an aggregator link with the
+                     employer's posting). Written in the same link form merge-tracker uses
   --role "..."       Disambiguate when several rows share the company (fuzzy match)
   --on YYYY-MM-DD    Real event date for the status-log entry (defaults to today —
                      pass it when the transition happened earlier than it's recorded)
@@ -239,8 +246,8 @@ function renderStatesSection() {
 
 const rawArgs = process.argv.slice(2);
 const positional = [];
-const flags = { note: null, replaceNote: null, role: null, on: null, row: null, report: null, reportLink: null, source: null, force: false, dryRun: false, undo: false, keepStatus: false, repairStatusLog: false, repairFollowup: false, detachJdArchive: false, json: false, expectTracker: null, expectRow: null, expectStatus: null };
-const VALUE_FLAGS = { '--note': 'note', '--replace-note': 'replaceNote', '--role': 'role', '--on': 'on', '--row': 'row', '--report': 'report', '--report-link': 'reportLink', '--source': 'source', '--expect-tracker': 'expectTracker', '--expect-row': 'expectRow', '--expect-status': 'expectStatus' };
+const flags = { url: null, note: null, replaceNote: null, role: null, on: null, row: null, report: null, reportLink: null, source: null, force: false, dryRun: false, undo: false, keepStatus: false, repairStatusLog: false, repairFollowup: false, detachJdArchive: false, json: false, expectTracker: null, expectRow: null, expectStatus: null };
+const VALUE_FLAGS = { '--url': 'url', '--note': 'note', '--replace-note': 'replaceNote', '--role': 'role', '--on': 'on', '--row': 'row', '--report': 'report', '--report-link': 'reportLink', '--source': 'source', '--expect-tracker': 'expectTracker', '--expect-row': 'expectRow', '--expect-status': 'expectStatus' };
 
 /**
  * Is the caller asking for help, rather than passing "--help" as a VALUE?
@@ -305,6 +312,9 @@ for (let i = 0; i < rawArgs.length; i++) {
     if (a === '--source' && !WRITER_SOURCES.has(value)) {
       failUsage(`--source expects one of ${[...WRITER_SOURCES].join(', ')}, got "${value}"`);
     }
+    if (a === '--url' && (!/^https?:\/\//i.test(value) || !normalizeUrl(value))) {
+      failUsage(`--url expects an http(s) posting URL, got "${value}"`);
+    }
     if ((a === '--expect-tracker' || a === '--expect-row') && (value.length !== 64 || !/^[a-f0-9]{64}$/.test(value))) {
       failUsage(`${a} expects a lowercase SHA-256 hash (64 hex characters)`);
     }
@@ -347,6 +357,7 @@ if (flags.keepStatus) {
 if (flags.undo) {
   const conflicting = [
     [flags.note !== null, '--note'], [flags.replaceNote !== null, '--replace-note'], [flags.on !== null, '--on'],
+    [flags.url !== null, '--url'],
     [flags.repairStatusLog, '--repair-status-log'], [flags.repairFollowup, '--repair-followup'],
   ].filter(([set]) => set).map(([, name]) => name);
   if (conflicting.length) failUsage(`--undo cannot be combined with ${conflicting.join(', ')}`);
@@ -846,6 +857,7 @@ let cellAppliedDate = '';
 // The pin skips that moved entry. --replace-note is already applied.
 let movedStatus = '';
 let authoredNotes = '';
+let urlChanged = false;
 let statusLogged = false;
 let statusLogRepaired = false;
 let statusLogRepair = null;
@@ -934,7 +946,26 @@ try {
     }
   }
 
-  if ((statusChanged || noteChanged) && !flags.dryRun) {
+  // --url (local patch, Kevin 2026-11-12): swap the posting URL cell, e.g. an
+  // aggregator link for the employer's own posting. formatUrlCell is
+  // merge-tracker's writer for this cell, so the link form and its key-safety
+  // checks stay identical. Same posting already there → no change.
+  if (flags.url !== null) {
+    if (colmap.url == null) {
+      failWith(EXIT_USAGE, 'no-url-column', 'Tracker has no URL column — cannot apply --url (merge-tracker.mjs --backfill-urls adds one)');
+    }
+    if (parts[colmap.url] === undefined) {
+      failWith(EXIT_USAGE, 'no-url-cell', `Row #${target.num} has no URL cell — cannot apply --url`);
+    }
+    const oldCell = parts[colmap.url].trim();
+    const newCell = formatUrlCell(flags.url, oldCell);
+    if (newCell !== oldCell) {
+      replaceCellValue(colmap.url, newCell);
+      urlChanged = true;
+    }
+  }
+
+  if ((statusChanged || noteChanged || urlChanged) && !flags.dryRun) {
     if (separator === '\t') {
       const closing = rawLine.trimEnd().endsWith('|');
       lines[target.lineIdx] = parts[0] + '|' + parts.slice(1, closing ? -1 : undefined).join('\t')
@@ -1087,7 +1118,7 @@ try {
   releaseActivityClaim();
 }
 
-const changed = statusChanged || noteChanged;
+const changed = statusChanged || noteChanged || urlChanged;
 
 // ── follow-up seeding (#1430) ────────────────────────────────────
 //
@@ -1153,6 +1184,7 @@ const result = {
   newStatus,
   ...(note != null ? { note } : {}),
   ...(replacedNote !== null ? { replacedNote } : {}),
+  ...(flags.url !== null ? { oldUrl: target.url, newUrl: flags.url, urlChanged } : {}),
   ...(flags.dryRun ? { dryRun: true } : {}),
   // Fire the #1430 hook on an actual transition INTO Applied or an explicit
   // lifecycle repair retry. The seeder itself is idempotent, so a repair retry
@@ -1180,7 +1212,7 @@ if (flags.json) {
   console.log(JSON.stringify(result, null, 2));
 } else {
   const verb = undone ? (flags.dryRun ? 'would undo' : 'undid') : flags.dryRun ? 'would set' : changed ? 'set' : 'already';
-  console.log(`✅ #${target.num} ${target.company} — ${target.role}: ${verb} ${oldStatus} → ${newStatus}${note ? ` (note: ${note})` : ''}`);
+  console.log(`✅ #${target.num} ${target.company} — ${target.role}: ${verb} ${oldStatus} → ${newStatus}${note ? ` (note: ${note})` : ''}${flags.url !== null ? ` (url: ${flags.url})` : ''}`);
   // Only when seeding did NOT happen. The advisory predates the seeding above
   // and asked the user to do by hand what now runs for them; leaving it
   // unconditional would read as a contradiction right under "Follow-up seeded".
