@@ -92,6 +92,21 @@ const USAGE = `Usage:
   node contact-extract.mjs --file <path> --type interviewer   override the inferred contact type
   node contact-extract.mjs --help`;
 
+// Each part stops where the next one starts, so a malformed address is rejected
+// in one pass. The sender controls this text.
+const EMAIL_RE = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/;
+
+/**
+ * Split `Name <email>` or `"Name" <email>` into [whole, name, address], or null.
+ * The name is trimmed before its quotes are matched: one pattern covering the
+ * padding, the quotes and the name retries every split of a run of spaces.
+ */
+function splitAngleAddress(header) {
+  const parts = /^([^<]*)<([^<>]+)>$/.exec(header);
+  const name = parts && /^"?([^"]*)"?$/.exec(parts[1].trim());
+  return name ? [header, name[1], parts[2]] : null;
+}
+
 /**
  * Parse an email "From:" header into {name, email}. Handles the three shapes
  * real mail clients produce: `"Name" <email>`, `Name <email>`, and a bare
@@ -102,20 +117,20 @@ const USAGE = `Usage:
  * With decodeQuotedPairs disabled, the result is the identity older imports saved.
  */
 export function parseFromHeader(from, { decodeQuotedPairs = true } = {}) {
-  if (!from || !from.trim()) return { name: '', email: null };
+  const trimmed = from?.trim();
+  if (!trimmed) return { name: '', email: null };
   // RFC 5322 quoted-pairs are part of the display name, including an escaped quote.
   const quoted = decodeQuotedPairs ? from.match(/^\s*"((?:[^"\\\r\n]|\\[\t\x20-\x7e])*)"\s*<([^<>]+)>\s*$/) : null;
-  const angleMatch = quoted ?? from.match(/^\s*"?([^"<]*?)"?\s*<([^<>]+)>\s*$/);
+  const angleMatch = quoted ?? splitAngleAddress(trimmed);
   if (angleMatch) {
     const name = quoted ? quoted[1].replace(/\\(.)/g, '$1') : angleMatch[1];
     const email = angleMatch[2].trim();
     return {
       name: name.trim(),
-      email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email.toLowerCase() : null,
+      email: EMAIL_RE.test(email) ? email.toLowerCase() : null,
     };
   }
-  const trimmed = from.trim();
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+  if (EMAIL_RE.test(trimmed)) {
     return { name: '', email: trimmed.toLowerCase() };
   }
   return { name: trimmed, email: null };

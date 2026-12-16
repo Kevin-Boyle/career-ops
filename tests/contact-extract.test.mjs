@@ -130,6 +130,34 @@ console.log('1. parseFromHeader / inferContactType / sanitizeCell — direct uni
   check('parseFromHeader: bare name, no email', JSON.stringify(mod.parseFromHeader('Jane from Acme Recruiting')) === JSON.stringify({ name: 'Jane from Acme Recruiting', email: null }));
   check('parseFromHeader: empty/missing', JSON.stringify(mod.parseFromHeader('')) === JSON.stringify({ name: '', email: null }) && JSON.stringify(mod.parseFromHeader(undefined)) === JSON.stringify({ name: '', email: null }));
   check('parseFromHeader: email lowercased', JSON.stringify(mod.parseFromHeader('Jane Doe <Jane@ACME.com>')) === JSON.stringify({ name: 'Jane Doe', email: 'jane@acme.com' }));
+  // The shapes at the edges of the header grammar: stray quotes, padding and malformed addresses.
+  for (const [header, name, email] of [
+    ['  "Jane Doe"  < jane@acme.com >  ', 'Jane Doe', 'jane@acme.com'],
+    ['<jane@acme.com>', '', 'jane@acme.com'],
+    ['"" <jane@acme.com>', '', 'jane@acme.com'],
+    ['"Jane Doe <jane@acme.com>', 'Jane Doe', 'jane@acme.com'],
+    ['Jane Doe" <jane@acme.com>', 'Jane Doe', 'jane@acme.com'],
+    ['Jane "JD" Doe <jane@acme.com>', 'Jane "JD" Doe <jane@acme.com>', null],
+    ['Jane Doe <jane@mail.acme.co.uk>', 'Jane Doe', 'jane@mail.acme.co.uk'],
+    ['Jane Doe <jane@acme>', 'Jane Doe', null],
+    ['Jane Doe <jane@acme.>', 'Jane Doe', null],
+    ['Jane Doe <jane@.com>', 'Jane Doe', null],
+  ]) {
+    const got = mod.parseFromHeader(header);
+    check(`parseFromHeader: ${JSON.stringify(header)}`, got.name === name && got.email === email, JSON.stringify(got));
+  }
+  // The sender controls this header, so a malformed one must not stall the parse.
+  for (const [label, header] of [
+    ['a long run of spaces inside a name', `x${' '.repeat(50_000)}x`],
+    ['leading spaces and no address', `${' '.repeat(2_500)}x`],
+    ['a bare address with a long run of dots', `a@${'.'.repeat(50_000)}@`],
+    ['a bracketed address with a long run of dots', `Jane <a@${'.'.repeat(50_000)}@>`],
+  ]) {
+    const started = performance.now();
+    mod.parseFromHeader(header);
+    const ms = performance.now() - started;
+    check(`parseFromHeader: ${label} parses in linear time`, ms < 500, `${ms.toFixed(0)} ms`);
+  }
 
   check('inferContactType: hiring manager', mod.inferContactType('Regards, the Hiring Manager for this role') === 'hiring-manager');
   check('inferContactType: interview panel', mod.inferContactType('the interview panel has decided to move forward') === 'interviewer');
