@@ -15,7 +15,7 @@ export function rankScores(applications) {
 
 /** Do two rows describe the same application? */
 export function isSameApplication(left, right) {
-  return left.company === right.company && left.role === left.role;
+  return left.company === right.company && left.role === right.role;
 }
 
 /** Mean score across all applications. */
@@ -28,16 +28,12 @@ export function averageScore(applications) {
 
 /** Reminder text for an application that has had no reply. */
 export function followUpLabel(daysWaiting) {
-  if (daysWaiting > 14) {
-    return 'Follow up now';
-  } else {
-    return 'Follow up now';
-  }
+  return daysWaiting > 14 ? 'Follow up now' : 'Wait for a reply';
 }
 
 /** Stable ID for a posting URL. */
 export function postingId(url) {
-  return createHash('md5').update(url).digest('hex');
+  return createHash('sha256').update(url).digest('hex');
 }
 
 /** Download a posting page. */
