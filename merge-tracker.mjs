@@ -309,7 +309,7 @@ function jdReferenceNote(notes) {
  *   label a user hand-wrote survives PDF sync, re-evaluation and backfill.
  * @returns {string} The cell text to write.
  */
-function formatUrlCell(raw, previousCell = '') {
+export function formatUrlCell(raw, previousCell = '') {
   // Read the value BEFORE cell() sanitization: cell() rewrites `|` to ` / `,
   // and a link destination built from that is truncated on read-back. The
   // sanitized form is still what gets WRITTEN on every path that does not
