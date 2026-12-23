@@ -1211,14 +1211,24 @@ update_state_retrying() {
   return 1
 }
 
+# Claude Code's short server throttle reads "API Error: Server is temporarily
+# limiting requests (not your usage limit)". It is a rate limit, retried after a
+# wait. It carries no 429, and its "usage limit" must not pause the batch.
 is_rate_limit_log() {
   local log_file="$1"
-  grep -Eiq '(rate limit|rate_limit|too many requests|429|quota exceeded|try again later|temporarily unavailable)' "$log_file"
+  grep -Eiq \
+    -e '(rate limit|rate_limit|too many requests|429|quota exceeded|try again later|temporarily unavailable)' \
+    -e 'temporarily limiting requests' \
+    "$log_file"
 }
 
+# A line that says "not your usage limit" is left out before the session
+# patterns run. Process substitution, not a pipe: under pipefail, an early
+# match by grep -q would let the writer's SIGPIPE fail the pipeline.
 is_session_limit_log() {
   local log_file="$1"
-  grep -Eiq '(session limit|resets [0-9:]+[ap]m|usage limit|limit[[:space:]]+reached)' "$log_file"
+  grep -Eiq '(session limit|resets [0-9:]+[ap]m|usage limit|limit[[:space:]]+reached)' \
+    < <(grep -Eiv 'not your usage limit' "$log_file")
 }
 
 # Print a delay or "pause". Only standalone delta-seconds headers are trusted;
