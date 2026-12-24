@@ -21,8 +21,10 @@ export type ExtractedForm = {
 };
 
 /** A question on the page. `name` is its control's name, `own` that or its id,
- *  and `tag` the field id the control still has from an earlier read. */
-export type Question = { type: string; label: string; name: string; own: string; tag: string };
+ *  and `tag` the field id the control still has from an earlier read. `linked`
+ *  says that the label is the control's own. `around` is text that has to be the
+ *  same as well once the page drew the control again. */
+export type Question = { type: string; label: string; linked: boolean; around?: string; name: string; own: string; tag: string };
 export type Asked = Question & { id: string; turn: string };
 
 /** Give each question of a read its id. An id belongs to a question, not to a
@@ -30,10 +32,12 @@ export type Asked = Question & { id: string; turn: string };
  *  and any other gets one that was never given out. The answer to a question that
  *  is not found again is reported as not filled. */
 export function askedAs(questions: Question[], known: Asked[], prefix: string): { ids: string[]; asked: Asked[] } {
-  // A counter in the label ("0/500") moves while the question stays the same.
-  const now = questions.map((q) => ({ ...q, label: (q.label || "").replace(/\(?\d+ ?\/ ?\d+\)?/g, "").trim() }));
+  // The first number of a counter ("0/500") moves while the question stays the same.
+  // "12/01/2027" is no counter.
+  const still = (text = "") => text.replace(/(?<![\d/])\d+ ?(\/ ?\d+)(?!\d| ?\/)/g, "$1").trim();
+  const now = questions.map((q) => ({ ...q, label: still(q.label), around: still(q.around) }));
   const turns = now.map((q, i) => {
-    const same = now.flatMap((other, at) => (other.type === q.type && other.label === q.label ? [at] : []));
+    const same = now.flatMap((other, at) => (other.type === q.type && other.label === q.label && other.around === q.around ? [at] : []));
     return `${same.indexOf(i) + 1} of ${same.length}`;
   });
   const names = new Set(now.map((q) => q.name));
@@ -41,28 +45,39 @@ export function askedAs(questions: Question[], known: Asked[], prefix: string): 
   const ids: string[] = [];
   const match = (same: (was: Asked, q: Question, turn: string) => boolean) =>
     now.forEach((q, i) => {
-      const was = ids[i] ? undefined : [...left].find((k) => k.type === q.type && same(k, q, turns[i]));
+      const was = ids[i] ? undefined : [...left].find((k) => (k.type === q.type || k.id === q.tag) && same(k, q, turns[i]));
       if (was) left.delete(was);
       if (was) ids[i] = was.id;
     });
   const sameControl = (was: Asked, q: Question) => !!q.own && was.own === q.own;
+  const grew = (a: string, b: string) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
   // An error message joins the label, and an upload can show its file there.
-  const goesOn = (was: Asked, q: Question) => was.own === q.own && (q.type === "file" || (!!was.label && !!q.label && (q.label.startsWith(was.label) || was.label.startsWith(q.label))));
-  const changed = (was: Asked, q: Question) => sameControl(was, q) && goesOn(was, q);
-  // The page still shows the very control. The rest is for one it drew again.
+  const goesOn = (was: Asked, q: Question) => was.own === q.own && (q.type === "file" || was.label === q.label || grew(was.label, q.label));
+  const words = (q: Question) => `${q.label} ${q.around}`.trim();
+  const sameWords = (was: Asked, q: Question) => was.label === q.label && was.around === q.around;
+  // The control still has its tag, so its label may have gained words. For one the
+  // page drew again, or that was renamed, more words can be another question.
   match((was, q) => q.tag === was.id && goesOn(was, q));
-  match((was, q) => sameControl(was, q) && was.label === q.label);
-  // Its own control has another label now, and a new control has the old one:
+  // Its control is still there, saying something else, and the page drew a new one
+  // with the old words. It could be either, so it is neither.
+  for (const was of [...left]) {
+    if (now.some((q) => q.tag === was.id && was.own === q.own) && now.some((q) => !q.tag && sameWords(was, q))) left.delete(was);
+  }
+  match((was, q) => sameControl(was, q) && sameWords(was, q));
+  // Its own control says more or less now, and a new control has the old words:
   // it could be either, so it is neither.
   const isNew = (q: Question) => !q.own || !known.some((k) => k.own === q.own);
   for (const was of [...left]) {
     const same = now.filter((q) => q.type === was.type);
-    if (same.some((q) => changed(was, q)) && same.some((q) => q.label === was.label && isNew(q))) left.delete(was);
+    if (same.some((q) => sameControl(was, q) && (q.type === "file" || grew(words(was), words(q)))) && same.some((q) => sameWords(was, q) && isNew(q))) left.delete(was);
   }
   // Names can be numbered by place, so one that moved to another question says
   // nothing. One that is gone took its question with it.
-  match((was, q, turn) => was.label === q.label && was.turn === turn && (!was.name || !q.name || was.name === q.name || names.has(was.name)));
-  match(changed);
+  match((was, q, turn) => sameWords(was, q) && was.turn === turn && (!was.name || !q.name || was.name === q.name || names.has(was.name)));
+  // Last, once no other control has the words: only a number in its label changed,
+  // or an error message became its label.
+  const numberless = <Q extends Question>(q: Q): Q => ({ ...q, label: q.label.replace(/\d+/g, "") });
+  match((was, q) => q.tag === was.id && was.own === q.own && (was.linked !== q.linked || goesOn(numberless(was), numberless(q))));
   const asked = [...known];
   now.forEach((q, i) => {
     if (!ids[i]) asked.push({ ...q, turn: turns[i], id: (ids[i] = `${prefix}${asked.length}`) });
@@ -420,8 +435,10 @@ export async function extractForm(ctx: Page | Frame, { tag = true, known = [] }:
       tags.forEach(({ el }, i) => el.setAttribute("data-co-read", String(i)));
     }
     const questions = fields.map((f) => {
-      const el = tags.find((t) => t.fid === f.id)!.el as HTMLInputElement;
-      return { type: String(f.type), label: String(f.label), name: el.name || "", own: el.name || el.id || "", tag: el.getAttribute("data-co-field") || "" };
+      // A radio without a name attribute has no group, so no control either.
+      const el = tags.find((t) => t.fid === f.id)?.el as HTMLInputElement | undefined;
+      const linked = !!el && (!!el.labels?.length || el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby"));
+      return { type: String(f.type), label: String(f.label), linked, name: el?.name || "", own: el?.name || el?.id || "", tag: el?.getAttribute("data-co-field") || "" };
     });
     return { title: document.title, fields, questions, tags: tags.map(({ fid, option, consent }) => ({ fid, option, consent })) };
   }, tag);
