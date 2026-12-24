@@ -404,6 +404,14 @@ export const armSubmitBlock = (el, wording = { always: [], inForm: [] }) => {
     late,
     actedAt: Date.now(),
     listen,
+    install: () => {
+      win.__coSubmitBlock = block;
+      block.actedAt = Date.now();
+      listen();
+      navigation?.addEventListener("navigate", onNavigate);
+      // submit() fires no event at all, so the method itself has to refuse.
+      for (const { on, name, held } of swaps) on[name] = held;
+    },
     release: () => {
       // First, since the wrapped methods pass everything on once it is gone.
       delete win.__coSubmitBlock;
@@ -416,17 +424,15 @@ export const armSubmitBlock = (el, wording = { always: [], inForm: [] }) => {
   // Every submission is blocked or none is: half a block would not protect the
   // human's application, and one that nobody can find to release would stop the
   // human's own submit.
-  win.__coSubmitBlock = block;
   try {
-    listen();
-    navigation?.addEventListener("navigate", onNavigate);
-    // submit() fires no event at all, so the method itself has to refuse.
-    for (const { on, name, held } of swaps) on[name] = held;
+    block.install();
     // A frozen prototype ignores the assignment instead of throwing. A page can be
     // blocked without the other methods, which only matter if it rewrites itself.
     if (swaps.some(({ on, name, held }) => on === form && on[name] !== held)) throw new Error("form submission cannot be blocked on this page");
   } catch (error) {
     block.release();
+    // The answers so far are still on the page, so the block that covered them is too.
+    previous?.install();
     throw error;
   }
 };
