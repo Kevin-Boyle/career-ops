@@ -51,15 +51,17 @@ globalThis.fetch = async (url, init) => {
 };
 `;
 
-async function sweep({ lists = {}, args = ['--json'], ats = 'greenhouse,ashby', history = '', yc = '', freshLists = '', savedFeed = false, workable = '' }) {
+async function sweep({ lists = {}, args = ['--json'], ats = 'greenhouse,ashby', history = '', yc = '', freshLists = '', savedFeed = false, workable = '', domain = '' }) {
   const dir = mkdtempSync(join(tmpdir(), 'co-full-nothing-read-'));
   try {
     const cache = join(dir, 'data', 'cache', 'ats-companies');
     mkdirSync(cache, { recursive: true });
-    writeFileSync(join(dir, 'portals.yml'), 'title_filter:\n  positive:\n    - engineer\n');
+    writeFileSync(join(dir, 'portals.yml'), `title_filter:\n  positive:\n    - engineer\n${domain ? `domain_filter:\n  - ${domain}\n` : ''}`);
     for (const [name, companies] of Object.entries(lists)) writeFileSync(join(cache, `${name}.json`), JSON.stringify(companies));
     if (savedFeed) {
-      writeFileSync(join(cache, 'workable.xml.gz'), gzipSync(`<?xml version="1.0"?><source><publisher>Workable</publisher><job><title>Data Engineer</title><date>${new Date().toUTCString()}</date><url>https://apply.workable.com/j/A1</url><company>Example GmbH</company><city>Berlin</city><country>DE</country></job></source>`));
+      // One employer: a title the filter keeps, and one it rejects.
+      const job = (title, code) => `<job><title>${title}</title><date>${new Date().toUTCString()}</date><url>https://apply.workable.com/j/${code}</url><company>Example GmbH</company><city>Berlin</city><country>DE</country></job>`;
+      writeFileSync(join(cache, 'workable.xml.gz'), gzipSync(`<?xml version="1.0"?><source><publisher>Workable</publisher>${job('Data Engineer', 'A1')}${job('Blockchain Nurse', 'A2')}</source>`));
       writeFileSync(join(cache, 'workable.meta.json'), JSON.stringify({ lastModified: new Date().toUTCString() }));
     }
     if (history) writeFileSync(join(dir, 'data', 'scan-history.tsv'), `url\tfirst_seen\tportal\ttitle\tcompany\tstatus\n${[history].flat().map((url) => `${url}\t2026-11-20\tgreenhouse-api\tData Engineer\tExampleCo\tadded\n`).join('')}`);
@@ -128,6 +130,16 @@ describe('a sweep that read nothing', { concurrency: true }, () => {
     assert.equal(alone.status, 2, describeSpawn(alone));
     assert.match(lastLine(alone.stderr), /^Error: no company list could be downloaded \(workable\), so only the saved workable feed was read\./);
     assert.match(alone.stderr, /workable: could not download the feed \(.+\); reading the saved copy/);
+  });
+
+  test('with a domain_filter the saved feed is still no answer, and a rejected title still proves the domain', async () => {
+    for (const [domain, gated, kept] of [['blockchain', 0, 1], ['solana', 1, 0]]) {
+      const r = await sweep({ ats: 'greenhouse,workable', lists: { greenhouse: ['down-1'] }, savedFeed: true, domain });
+      assert.equal(r.status, 2, describeSpawn(r));
+      assert.match(lastLine(r.stderr), /^Error: no board answered \(1 tried\), so only the saved workable feed was read\./);
+      const json = JSON.parse(r.stdout);
+      assert.deepEqual([json.datasetStatus.workable, json.domainGatedBoards, json.offers.length], ['stale', gated, kept], domain);
+    }
   });
 
   test('a Workable that refuses its feed answered, without a saved copy too', async () => {
