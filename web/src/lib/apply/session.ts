@@ -4,7 +4,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page, type Frame, type Response } from "playwright-core";
 import { resolveCodeRoot, resolveRootScript } from "@/lib/core/code-root.mjs";
 import { extractForm, type ApplyField, type Asked, type ExtractedForm } from "./extract";
-import { restoreAgentTags } from "./agent-interpret";
+import { agentQuestions, restoreAgentTags } from "./agent-interpret";
+import { askingElse } from "./asked-as.mjs";
 import { parseGreenhouse, fetchGreenhouseSchema } from "./greenhouse";
 import { statusBlock, dismissConsent, tryApplyTrigger, blockedAfterAction, waitForBlankPopup, dropNewTabs, classifyEmpty, captchaWarning, multiStepInfo, verifyFill, LOGIN_WALL_MESSAGE, type ApplyIssue } from "./diagnose";
 import { interpretFormWithAgent, type AgentInterpretation } from "./agent-interpret";
@@ -481,6 +482,19 @@ export function getSession(id: string): Session | undefined {
   return SESSIONS.get(id);
 }
 
+/** Whether these fields are the ones the AI read, and not the page reader. */
+const readByAgent = (s: ReadAs, fields: ApplyField[]) => !!s.agentAsked && fields.some((f) => f.id.startsWith("ai"));
+
+/** The fields whose box asks another question than when it was read (askingElse). A page
+ *  can hand its boxes to other questions while it is being filled. */
+async function boxesAskingElse(s: ReadAs, frame: Frame, fields: ApplyField[], answers: Record<string, string>): Promise<Set<string>> {
+  const byAgent = readByAgent(s, fields);
+  const known = byAgent ? s.agentAsked : s.asked;
+  if (!known?.length) return new Set();
+  const now = byAgent ? await agentQuestions(frame) : (await extractForm(frame, { tag: false })).asked;
+  return askingElse(known, now ?? [], answers);
+}
+
 /** Put the ids of these fields on the controls that ask their questions now. The
  *  page may have changed since they were read: reloaded, a question more, or
  *  another question in the same box. A field whose question is gone finds no
@@ -489,9 +503,8 @@ export function getSession(id: string): Session | undefined {
 export async function restoreTags(id: string, fields: ApplyField[]): Promise<void> {
   const s = SESSIONS.get(id);
   if (!s) return;
-  const byAgent = s.agentAsked && fields.some((f) => f.id.startsWith("ai"));
   try {
-    if (byAgent) s.agentAsked = await restoreAgentTags(s.frame, s.agentAsked!);
+    if (readByAgent(s, fields)) s.agentAsked = await restoreAgentTags(s.frame, s.agentAsked!);
     else s.asked = (await extractForm(s.frame, { known: s.asked })).asked;
   } catch {
     /* the page is moving on: the fill finds no controls and says so */
@@ -608,9 +621,9 @@ function isResumeField(f: ApplyField): boolean {
 }
 
 /** The fields themselves. `mayFill` is asked before each one: false leaves it to the
- *  human. */
+ *  human, and so does a box that asks something else by then. */
 async function fillFields(
-  s: Session,
+  s: Session & ReadAs,
   frame: Frame,
   answers: Record<string, string>,
   fieldsMeta: ApplyField[],
@@ -629,6 +642,10 @@ async function fillFields(
     }
   };
 
+  const stillAsked = async (id: string) => {
+    if ((await boxesAskingElse(s, frame, fieldsMeta, answers)).has(id)) throw new Error("its box asks something else");
+  };
+
   // 1) Attach the tailored CV to every résumé/CV file field (even with no text
   //    answer). The real <input type=file> was tagged data-co-field at extract
   //    time; setInputFiles works even when the ATS visually hides it behind a
@@ -642,6 +659,7 @@ async function fillFields(
       let ok = false;
       try {
         if (!(await mayFill())) throw new Error("not filled");
+        await stillAsked(meta.id);
         await frame.locator(`[data-co-field="${cssAttr(meta.id)}"]`).first().setInputFiles(cvFile);
         ok = true;
         // The label may now become this name (askedAs).
@@ -679,12 +697,19 @@ async function fillFields(
     let gaveUp = false;
     try {
       const loc = frame.locator(`[data-co-field="${cssAttr(fid)}"]`).first();
+      // A page can also redraw when a box gets the focus, which filling gives it. What a
+      // text box holds is read before that: some show a prefix ("+1") from then on.
+      const typing = !meta.combobox && !["select", "checkbox", "radio"].includes(meta.type);
+      const current = typing ? (await loc.inputValue().catch(() => "")).trim() : "";
+      if (!meta.combobox && (s.asked || s.agentAsked)) await loc.focus();
+      await stillAsked(fid);
       if (meta.combobox) {
         // react-select: open, type to filter, CLICK the matching option. We never
         // press Enter — in a form, Enter can submit. Clicking an option can't.
         await loc.scrollIntoViewIfNeeded().catch(() => {});
         await loc.click();
         await s.page.waitForTimeout(150);
+        await stillAsked(fid); // the click may have redrawn it
         // No line breaks reach the keyboard: an Enter in a form can submit it.
         const typed = String(value).replace(/[\r\n]+/g, " ");
         await loc.pressSequentially(typed, { delay: 15 }).catch(async () => {
@@ -695,6 +720,7 @@ async function fillFields(
         const options = frame.locator(menu);
         const pick = pickComboboxOption(await options.allInnerTexts(), value);
         if (pick >= 0) {
+          await stillAsked(fid);
           await options.nth(pick).click();
         } else {
           // No exact or single whole-word option: Escape closes the menu and the
@@ -771,7 +797,6 @@ async function fillFields(
       } else {
         const liveType = ((await loc.getAttribute("type").catch(() => "")) || "").toLowerCase();
         if (liveType === "password") continue;
-        const current = (await loc.inputValue().catch(() => "")).trim();
         // Remember only values this session wrote, without surrounding spaces.
         // The live value is trimmed too, so a padded answer still matches on
         // the next run and a dashboard correction can replace it. A different
@@ -801,6 +826,20 @@ export async function heldFill(id: string): Promise<FillResult | null> {
   const s = SESSIONS.get(id);
   if (!s || !(await stillHeld(s.page))) return null;
   return { steps: [], navigated: !!s.moved, movedNow: false, issues: [...(s.moved ? [fillIssue("page-moved")] : []), fillIssue("submit-held")] };
+}
+
+/** verifyFill, for the boxes that still ask their questions. The others are named: what
+ *  they hold now says nothing about the answer. Asked last, so that a box that changed
+ *  hands while it was read counts too. */
+async function readBack(s: ReadAs, frame: Frame, fields: ApplyField[], answers: Record<string, string>, steps: FillStep[]): Promise<ApplyIssue[]> {
+  const issues = await verifyFill(frame, fields, answers);
+  const changed = await boxesAskingElse(s, frame, fields, answers);
+  if (!changed.size) return issues;
+  const labels = fields
+    .filter((f) => changed.has(f.id) && (f.required || answers[f.id]?.trim() || steps.some((step) => step.fieldId === f.id)))
+    .map((f) => f.label || "this field");
+  const rest = await verifyFill(frame, fields.filter((f) => !changed.has(f.id)), answers);
+  return labels.length ? [...rest, { ...fillIssue("box-changed"), message: `${fillIssue("box-changed").message} ${labels.join(", ")}.` }] : rest;
 }
 
 /** Fill the real form with verified answers, screenshotting after each field.
@@ -882,7 +921,7 @@ export async function fillSession(
     // error? — so we warn the user about silent divergence before the handoff.
     // A page that is still blocked is not opened, and it may never answer.
     if (!run.ended && !run.held && !watch.replaced) {
-      readback = await verifyFill(frame, fieldsMeta, readbackAnswers ?? answers).catch(() => [
+      readback = await readBack(s, frame, fieldsMeta, readbackAnswers ?? answers, steps).catch(() => [
         { level: "warn" as const, code: "fill-unverified", message: "Couldn't read the form back, so it is not counted as pre-filled." },
       ] as ApplyIssue[]);
     }
