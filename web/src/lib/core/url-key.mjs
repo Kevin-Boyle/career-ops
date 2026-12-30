@@ -300,6 +300,8 @@ function droppedFragment(raw) {
   const url = new URL(raw.trim());
   url.hash = url.hash.replace(/:~:.*$/s, "").replace(/^#!/, "#");
   if (!dropsFragmentIdentity(url.hash)) return "";
+  // An ATS link that names its posting in the path has none after the `#`.
+  if (namesItsOwnPosting(url.hostname)) return "";
   const route = fragmentRouteKey(url.href);
   if (route) return route.slice(route.indexOf("#"));
   const part = url.hash.slice(1);
