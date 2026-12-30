@@ -11,7 +11,8 @@
  *        [--req JR-1234] [--url https://...] [--json]
  *
  * Candidates are ranked strongest first, reusing the repo's own matchers:
- *   1. url / req   the same posting URL (postingIdentityKey(), or another spelling that
+ *   1. url / req   the same posting URL (normalizeUrl(), unless each link has its own
+ *                  part after the `#` that may name a posting, or another spelling that
  *                  canonicalJobKey() reads as the same posting: an id it extracts,
  *                  like a Greenhouse id on another host or a LinkedIn slug URL, or
  *                  a form it folds on an ATS host, like a Lever `/apply` page or
@@ -43,7 +44,7 @@ import {
   resolveTrackerPath, normalizeCompany, companiesMatchIgnoringCorporateForm,
   loadCanonicalStates, resolveCanonicalStateId,
 } from './tracker-utils.mjs';
-import { canonicalJobKey, normalizeUrl, postingIdentityKey, sameFoldedPosting } from './url-key.mjs';
+import { canonicalJobKey, normalizeUrl, postingUrlRelation, sameFoldedPosting } from './url-key.mjs';
 import { titleIdentityKey } from './detect-reposts.mjs';
 import { roleFuzzyMatch } from './role-matcher.mjs';
 import { getCareerOpsRoot } from './path-resolver.mjs';
@@ -182,12 +183,18 @@ function samePosting(a, b) {
   return Boolean(na && nb) && sameFoldedPosting(new URL(job).hostname, na, nb);
 }
 
+// One page is one posting, unless each link has its own part after the `#`
+// that may name a posting. That part on one side only does not make two.
+function samePage(wantKey, url, rowUrl) {
+  return normalizeUrl(rowUrl) === wantKey && postingUrlRelation(url, rowUrl) !== 'distinct';
+}
+
 /**
  * Rank tracker rows that could be the same opening as the candidate posting.
  * Pure: takes parsed rows, returns candidates.
  */
 export function findDuplicateCandidates(rows, { company = '', title = '', req = '', url = '' } = {}) {
-  const wantUrl = postingIdentityKey(url);
+  const wantUrl = normalizeUrl(url);
   const wantReq = normReq(req);
   const cleanTitle = stripLocationSuffix(title);
   const wantTitleKey = cleanTitle ? titleIdentityKey(cleanTitle) : '';
@@ -195,7 +202,7 @@ export function findDuplicateCandidates(rows, { company = '', title = '', req = 
   for (const row of rows) {
     const rel = companyRelation(company, row.company);
     let reason = null;
-    if (wantUrl && (postingIdentityKey(row.url) === wantUrl || samePosting(url, row.url))) {
+    if (wantUrl && (samePage(wantUrl, url, row.url) || samePosting(url, row.url))) {
       reason = 'url';
     } else if (wantReq && rel && normReq(extractReqNumber(row.notes)) === wantReq) {
       reason = 'req';

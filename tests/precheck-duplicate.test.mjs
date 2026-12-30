@@ -81,6 +81,13 @@ try {
   const hashHits = ['101', '202'].map((id) => findDuplicateCandidates(hashRow, { url: `https://careers.acme.example/#/position/${id}` }).length);
   if (hashHits.join() === '1,0') pass('a job named after the # is a URL match only for its own link');
   else fail(`hash-route matches: ${JSON.stringify(hashHits)}`);
+  const oneSided = [
+    ['https://careers.acme.example/jobs/data-engineer', 'https://careers.acme.example/jobs/data-engineer#description'],
+    ['https://careers.acme.example/jobs/data-engineer#description', 'https://careers.acme.example/jobs/data-engineer'],
+    ['https://careers.acme.example/', 'https://careers.acme.example/#/position/101'],
+  ].map(([rowUrl, url]) => findDuplicateCandidates([{ ...hashRow[0], url: rowUrl }], { url })[0]?.reason);
+  if (oneSided.join() === 'url,url,url') pass('a part after the # on one side only is still a URL match');
+  else fail(`one-sided # part: ${JSON.stringify(oneSided)}`);
 
   // 2. Repost under a new title but the same requisition ID.
   r = json(['--company', 'Northwind Hospital', '--title', 'Service Desk Lead', '--req', 'JR-1001']);
