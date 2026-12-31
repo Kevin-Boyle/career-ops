@@ -612,7 +612,7 @@ describe("a fill puts each answer in the box it was given for", () => {
 
   browserTest("a control that asks something else, once the follow-up box is there", async (t) => {
     // The heading has other words, or something new stands between it and the control.
-    for (const [heading, between] of [["Do you need visa sponsorship later?", ""], [`<span class="label">${VISA}</span> Answer for your partner`, ""], [VISA, "<h5>Do you hold a work permit?</h5>"], [VISA, "<h5>UK</h5>"], [VISA, "<p>Do you hold a work permit?</p>"], [VISA, "Do you hold a work permit?"], [VISA, '<input name="new">']]) {
+    for (const [heading, between] of [["Do you need visa sponsorship later?", ""], [`<span class="label">${VISA}</span> Answer for your partner`, ""], [VISA, "<h5>Do you hold a work permit?</h5>"], [VISA, "<h5>UK</h5>"], [VISA, "<p>Do you hold a work permit?</p>"], [VISA, "Do you hold a work permit?"], [VISA, '<p style="position: fixed">Do you hold a work permit?</p>'], [VISA, '<input name="new">']]) {
       for (const control of [yesNo("visa"), pick("visa")]) {
         const s = await open(t, visaForm(`<div>${control}</div>`, '<label>Which visa? <input name="which"></label>'));
         await fillVisa(s, "Yes");
@@ -662,12 +662,15 @@ describe("a fill puts each answer in the box it was given for", () => {
   });
 
   browserTest("a searchable list keeps its question while it shows the chosen answer", async (t) => {
-    const list = '<div class="select__control"><div class="select__single-value">Yes</div><div><input role="combobox" name="visa"></div></div>';
-    const s = await open(t, `${NAME}<div class="field"><h4>${VISA}</h4>${list}<div id="more"></div></div>`);
-    await s.page.evaluate(() => { document.querySelector("#more").innerHTML = '<label>Which visa? <input name="which"></label>'; });
-    const { fields } = await finalizeDrivenSession(s.id);
-    assert.deepEqual(fields.map((f) => f.label), ["Full name", VISA, "Which visa?"]);
-    assert.equal(fields[1].id, s.fields[1].id);
+    // The second one has the extra input some of these lists keep ahead of their own.
+    for (const extra of ["", '<input tabindex="-1">']) {
+      const list = `<div class="select-shell">${extra}<div class="select__control"><div class="select__single-value">Yes</div><div><input role="combobox" name="visa"></div></div></div>`;
+      const s = await open(t, `${NAME}<div class="field"><h4>${VISA}</h4>${list}<div id="more"></div></div>`);
+      await s.page.evaluate(() => { document.querySelector("#more").innerHTML = '<label>Which visa? <input name="which"></label>'; });
+      const { fields } = await finalizeDrivenSession(s.id);
+      assert.deepEqual(fields.map((f) => f.label), ["Full name", VISA, "Which visa?"], extra);
+      assert.equal(fields[1].id, s.fields[1].id);
+    }
   });
 
   browserTest("an ordinary form that was reloaded, or drew a box again", async (t) => {
