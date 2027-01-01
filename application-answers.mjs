@@ -26,19 +26,46 @@ function fenceAfter(line, fence) {
     const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
     return close && close[1][0] === fence[0] && close[1].length >= fence.length ? null : fence;
   }
-  const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  const open = /^ {0,3}(`{3,}|~{3,})(.*)$/s.exec(line);
   return open && !(open[1][0] === '`' && open[2].includes('`')) ? open[1] : null;
 }
 
-function findUnfencedHeading(text, pattern) {
+/**
+ * The text with its line endings made `\n`. A file with no `\n` at all ends its
+ * lines with a bare `\r`. In any other file a lone `\r` is text, like U+2028.
+ */
+function asLf(value) {
+  const text = String(value ?? '');
+  return text.includes('\n') ? text.replace(/\r\n/g, '\n') : text.replace(/\r/g, '\n');
+}
+
+/**
+ * Each line of `text` and its offset, for the saved answers. There a line ends at
+ * `\n` and nowhere else, as the formatter splits it: U+2028, U+2029 and a lone
+ * `\r` can be part of an answer, but the `m` flag ends a line at them too.
+ */
+function* textLines(text) {
+  let index = 0;
+  for (const line of text.split('\n')) {
+    yield { index, 0: line.replace(/(?<!\r)\r+$/, '') };
+    index += line.length + 1;
+  }
+}
+
+// `lines` defaults to the `m` flag's, for the report above the saved answers:
+// unclosedFence closed a code block there by the same lines.
+function findUnfencedHeading(text, pattern, lines = text.matchAll(/^.*$/gm)) {
   let fence = null;
-  for (const line of text.matchAll(/^.*$/gm)) {
+  for (const line of lines) {
     const before = fence;
     fence = fenceAfter(line[0], before);
     if (!before && !fence && pattern.test(line[0])) return line;
   }
   return null;
 }
+
+/** The same inside the saved answers, where a line ends at `\n` only. */
+const findInAnswers = (text, pattern) => findUnfencedHeading(text, pattern, textLines(text));
 
 /** The marker of a code block that `text` opens and never closes, or null. */
 function unclosedFence(text) {
@@ -118,7 +145,10 @@ function qaLines(entries, { labelKeys, valueKeys, fallback }) {
 // be mistaken for each other, whatever the value starts with.
 const COMPACT_CONTINUATION = '\t';
 const OLD_COMPACT_CONTINUATION = '   ';
-const COMPACT_ENTRY_RE = /^\d+\.\s+\*\*(.+):\*\*\s*(.*)$/;
+// The formatter collapses whitespace in a file line, U+2028 and `\r` included,
+// so one there is not its own and the line is not read. A value keeps them.
+const FILE_ENTRY_RE = /^\d+\.\s+\*\*(.+):\*\*\s*(.*)$/;
+const COMPACT_ENTRY_RE = new RegExp(FILE_ENTRY_RE.source, 's');
 
 /** The value text on a continuation line in either form, or null on any other line. */
 function continuationText(line) {
@@ -302,7 +332,7 @@ function extractSectionSpan(report) {
   const afterHeading = start + heading[0].length;
   const rest = report.slice(afterHeading);
   const endIn = (structure) => {
-    const nextHeading = findUnfencedHeading(structure, ANSWERS_SECTION_END_RE);
+    const nextHeading = findInAnswers(structure, ANSWERS_SECTION_END_RE);
     return nextHeading ? afterHeading + nextHeading.index : report.length;
   };
   const plainEnd = endIn(rest);
@@ -331,7 +361,7 @@ function extractSectionSpan(report) {
  * @returns {string} 64 lowercase hex characters
  */
 export function applicationAnswersSectionIdentity(reportText) {
-  const report = String(reportText ?? '').replace(/\r\n/g, '\n');
+  const report = asLf(reportText);
   const span = extractSectionSpan(report);
   const section = span ? report.slice(span.start, span.end).trimEnd() : '';
   return createHash('sha256').update(section, 'utf8').digest('hex');
@@ -355,7 +385,7 @@ function cutGroups(body, structure, headingPrefix) {
   const marks = stopHeadings
     .map(([key, heading]) => {
       const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const hit = findUnfencedHeading(structure, new RegExp(`^${escaped}[ \\t]*$`));
+      const hit = findInAnswers(structure, new RegExp(`^${escaped}[ \\t]*$`));
       return hit ? { key, start: hit.index, end: hit.index + hit[0].length } : null;
     })
     .filter(Boolean)
@@ -380,7 +410,7 @@ function cutGroups(body, structure, headingPrefix) {
 function groupsPastOldValues(body) {
   const masked = maskOldValueLines(body);
   if (masked === body) return null;
-  const files = findUnfencedHeading(masked, /^### Files used[ \t]*$/);
+  const files = findInAnswers(masked, /^### Files used[ \t]*$/);
   if (!files || masked.slice(files.index) !== body.slice(files.index)) return null;
   const groups = cutGroups(body, masked, '###');
   let whole = true;
@@ -427,7 +457,7 @@ function unconsumedSectionLines(body) {
   let first = body.length;
   for (const heading of headings) {
     const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const hit = findUnfencedHeading(body, new RegExp(`^${escaped}[ \\t]*$`));
+    const hit = findInAnswers(body, new RegExp(`^${escaped}[ \\t]*$`));
     if (hit && hit.index < first) first = hit.index;
   }
   const lost = body.slice(0, first).split('\n')
@@ -551,7 +581,7 @@ function parseFileEntries(block, onSkip) {
   if (!block || block === NONE_CAPTURED) return [];
   const entries = [];
   for (const line of block.split('\n')) {
-    const hit = COMPACT_ENTRY_RE.exec(line);
+    const hit = FILE_ENTRY_RE.exec(line);
     if (!hit) { if (line.trim()) onSkip?.(line); continue; }
     const raw = hit[2].trim();
     const versioned = /^(.*\S)\s+\(([^()]*)\)$/.exec(raw);
@@ -583,8 +613,9 @@ function parseFileEntries(block, onSkip) {
 function parseBodySnapshot(body, { strict = false, allowBlankQuestion = false, headingPrefix = '###' } = {}) {
   const skipped = [];
   const onSkip = strict ? (line) => skipped.push(line.trim()) : undefined;
-  const dateHit = /^\*\*Date:\*\*\s*(.*)$/m.exec(body);
-  const stateHit = /^\*\*State:\*\*\s*(.*)$/m.exec(body);
+  // `(?<![^\n])` here and in parseVersionMetadata: a line start after `\n` only.
+  const dateHit = /(?<![^\n])\*\*Date:\*\*\s*(.*)$/m.exec(body);
+  const stateHit = /(?<![^\n])\*\*State:\*\*\s*(.*)$/m.exec(body);
   const groups = sliceGroups(body, headingPrefix);
 
   const snapshot = {
@@ -606,7 +637,7 @@ function parseBodySnapshot(body, { strict = false, allowBlankQuestion = false, h
 }
 
 export function parseApplicationAnswersSection(reportText, { strict = false } = {}) {
-  const report = String(reportText ?? '').replace(/\r\n/g, '\n');
+  const report = asLf(reportText);
   const span = extractSectionSpan(report);
   if (!span) return null;
   return parseBodySnapshot(span.body, { strict, headingPrefix: '###' });
@@ -775,11 +806,11 @@ export function parseDraftAnswersBlockH(reportText) {
 }
 
 function parseVersionMetadata(body) {
-  const versionHit = /^\*\*Version:\*\*\s*(\d+)\s*$/m.exec(body);
-  const contentHashHit = /^\*\*Content-Hash:\*\*\s*(sha256:[0-9a-f]+)\s*$/mi.exec(body);
-  const observedHashHit = /^\*\*Observed-Hash:\*\*\s*(sha256:[0-9a-f]+)\s*$/mi.exec(body);
-  const supersedesHit = /^\*\*Supersedes:\*\*\s*(.+?)\s*$/m.exec(body);
-  const provenanceHit = /^\*\*Provenance:\*\*\s*(.+?)\s*$/m.exec(body);
+  const versionHit = /(?<![^\n])\*\*Version:\*\*\s*(\d+)\s*$/m.exec(body);
+  const contentHashHit = /(?<![^\n])\*\*Content-Hash:\*\*\s*(sha256:[0-9a-f]+)\s*$/mi.exec(body);
+  const observedHashHit = /(?<![^\n])\*\*Observed-Hash:\*\*\s*(sha256:[0-9a-f]+)\s*$/mi.exec(body);
+  const supersedesHit = /(?<![^\n])\*\*Supersedes:\*\*\s*(.+?)\s*$/m.exec(body);
+  const provenanceHit = /(?<![^\n])\*\*Provenance:\*\*\s*(.+?)\s*$/m.exec(body);
   return {
     version: versionHit ? Number(versionHit[1]) : null,
     contentHash: contentHashHit ? contentHashHit[1].toLowerCase() : null,
@@ -832,7 +863,7 @@ function splitHistoryDetailsBlocks(historyBody) {
  * @returns {Array<{version: number|null, label: string, date: string, state: string, contentHash: string|null, observedHash: string|null, provenance: string|null, supersedes: string|null, freeText: object[], selections: object[], fieldValues: object[], files: object[]}>}
  */
 export function parseApplicationAnswersHistory(reportText) {
-  const report = String(reportText ?? '').replace(/\r\n/g, '\n');
+  const report = asLf(reportText);
   const span = extractSectionSpan(report);
   if (!span) return [];
   const groups = sliceGroups(span.body, '###');
@@ -884,7 +915,7 @@ export function upsertApplicationAnswersSection(reportText, snapshot = {}) {
 }
 
 function upsertAsLf(reportText, snapshot) {
-  const report = String(reportText ?? '').replace(/\r\n/g, '\n');
+  const report = asLf(reportText);
   const normalized = normalizeApplicationAnswersSnapshot(snapshot);
   const nextHash = applicationAnswersContentHash(normalized);
   const span = extractSectionSpan(report);
