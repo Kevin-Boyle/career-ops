@@ -654,6 +654,11 @@ export function parseApplicationAnswersSection(reportText, { strict = false } = 
   const report = String(reportText ?? '').replace(/\r\n/g, '\n');
   const span = extractSectionSpan(report);
   if (!span) return null;
+  // Strict refuses such a section. The default read skips what it can't read, and
+  // here that could be every answer, so it takes each separator for a line end.
+  if (!strict && separatedHeaderLine(span.body) !== null) {
+    return parseApplicationAnswersSection(report.replace(/[\r\u2028\u2029]/g, '\n'));
+  }
   return parseBodySnapshot(span.body, { strict, headingPrefix: '###' });
 }
 

@@ -157,6 +157,14 @@ for (const [name, mark] of MARKS) {
   HEADERS[`a typed heading, then a section behind ${name}`] = `# Report\n\n## Application Answers\n\n### Later\n\nTBD${mark}## Notes${mark}Keep me.\n`;
 }
 
+// A section typed there ends the answers for this read, as it always did.
+const shown = Object.entries(HEADERS).filter(([, text]) => text.includes('> one') && !text.includes('## Typed'));
+for (const [name, report] of shown) {
+  test(`a report with ${name} still shows its answers in a read that is not strict`, () => {
+    assert.deepEqual(parseApplicationAnswersSection(report), parseApplicationAnswersSection(SEALED));
+  });
+}
+
 for (const [name, report] of Object.entries(HEADERS)) {
   test(`a report with ${name} is refused, by a strict read and by a save`, () => {
     assert.notEqual(report, SEALED);
