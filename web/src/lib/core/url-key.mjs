@@ -256,9 +256,10 @@ export function languageSubtag(value) {
 }
 
 // What a posting key leaves out of the part after the `#`, as in the core:
-// fragmentPostingId, foldFragmentQuery, fragmentRouteKey, dropsFragmentIdentity,
-// PAGE_ANCHOR, droppedFragment and postingIdentityKey (url-key.mjs, root). Keep the
-// bodies aligned; the parity test in tests/lib/url-key.test.mjs compares the answers.
+// fragmentPostingId, CHANNEL_PARAM_NAMES, CHANNEL_PARAM_VALUE, foldFragmentQuery,
+// fragmentRouteKey, dropsFragmentIdentity, PAGE_ANCHOR, droppedFragment and
+// postingIdentityKey (url-key.mjs, root). Keep the bodies aligned; the parity test
+// in tests/lib/url-key.test.mjs compares the answers.
 const FRAGMENT_POSTING_ROUTE = /^#!?(?:\/|detail\/)jobs?\/([^/?#]+)\/?(?:\?([^#]*))?$/i;
 
 function fragmentPostingId(hash) {
@@ -267,10 +268,14 @@ function fragmentPostingId(hash) {
   try { return decodeURIComponent(match[1]) || null; } catch { return null; }
 }
 
+const CHANNEL_PARAM_NAMES = /^(?:source|src|ref)$/i;
+const CHANNEL_PARAM_VALUE = /^(?:job\s*boards?\s*:\s*)?(?:linkedin\d*|linkedinjp|indeed|glassdoor|ziprecruiter|wellfound|dice|trueup)$/i;
+
 function foldFragmentQuery(query) {
   const { searchParams } = new URL(normalizeUrl(`https://fragment.invalid/?${query}`));
-  for (const name of [...searchParams.keys()]) {
-    if (LANGUAGE_PARAMS.includes(name.toLowerCase())) searchParams.delete(name);
+  for (const [name, value] of [...searchParams]) {
+    if (LANGUAGE_PARAMS.includes(name.toLowerCase())
+      || (CHANNEL_PARAM_NAMES.test(name) && CHANNEL_PARAM_VALUE.test(value.trim()))) searchParams.delete(name, value);
   }
   return String(searchParams);
 }

@@ -568,11 +568,13 @@ export function fragmentPostingId(hash) {
 }
 
 // The query of a hash route, folded the way normalizeUrl() folds a URL's own
-// (tracking params, param order, encoding), without its language.
+// (tracking params, param order, encoding), without its language and without the
+// board a click came from (`source=LinkedIn`, CHANNEL_PARAM_VALUE).
 function foldFragmentQuery(query) {
   const { searchParams } = new URL(normalizeUrl(`https://fragment.invalid/?${query}`));
-  for (const name of [...searchParams.keys()]) {
-    if (LANGUAGE_PARAMS.includes(name.toLowerCase())) searchParams.delete(name);
+  for (const [name, value] of [...searchParams]) {
+    if (LANGUAGE_PARAMS.includes(name.toLowerCase())
+      || (CHANNEL_PARAM_NAMES.test(name) && CHANNEL_PARAM_VALUE.test(value.trim()))) searchParams.delete(name, value);
   }
   return String(searchParams);
 }
