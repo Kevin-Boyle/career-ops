@@ -15,13 +15,14 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname, relative, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { loadYaml } from './lib/yaml-document.mjs';
-import { loadCanonicalStates, foldStatusInput, stripStatusDecoration, trackerLinkDirsFor } from './tracker-utils.mjs';
+import { loadCanonicalStates, foldStatusInput, stripStatusDecoration } from './tracker-utils.mjs';
 import { resolveColumns, parseTrackerRow, firstLinkTarget, statusDateInCell } from './tracker-parse.mjs';
 import { getCareerOpsRoot, getProfilePath, resolveTrackerPath } from './path-resolver.mjs';
 import { localToday } from './lib/local-today.mjs';
 import { flagValue, validateFlags } from './lib/cli-flags.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 import { parseStatusLog, foldObservations } from './funnel-velocity.mjs';
+import { trackerLinkDirsFor } from './tracker-utils.mjs';
 
 // templates/states.yml is System Layer — resolved from the codebase, not from
 // the user's data root (#3500).
