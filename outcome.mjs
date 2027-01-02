@@ -267,7 +267,7 @@ if (existingOutcomeDirs.length > 1) {
   const label = (path) => (outcomesRoots.length > 1 ? path : basename(path));
   console.error(
     `⚠ #${matchedRow.num} has ${existingOutcomeDirs.length} outcome directories, so its journal is split: ` +
-    `${existingOutcomeDirs.map(label).join(', ')}. Appending to ${label(outcomeDir)} (most recently written). ` +
+    `${existingOutcomeDirs.map(label).join(', ')}. Appending to ${label(outcomeDir)} (${outcomesRoots.length > 1 ? 'the one in use' : 'most recently written'}). ` +
     'Merge the entries into one directory to get a single history.',
   );
 }

@@ -20,7 +20,7 @@
 // runner's own settings stay as they are.
 import { pass, fail, warn, ROOT, NODE, isolatedBatchStatePath } from './helpers.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -388,6 +388,38 @@ for (const shape of LINKED) {
     const r = run([join(ROOT, 'calibrate.mjs'), '--json'], { CAREER_OPS_ROOT: ws }, ws);
     assert.equal(r.status, 0, said(r));
     assert.equal(JSON.parse(r.stdout).bands.reduce((sum, band) => sum + band.interviews, 0), 2, r.stdout);
+  });
+}
+
+for (const shape of LINKED) {
+  check(`${SHAPES[shape]}: of two journals for one row, the one beside the real tracker stays in use`, shape, ({ box, ws }) => {
+    const entry = (type) => `## Entry: 2026-10-02\n\n- **Date**: 2026-10-02\n- **Outcome Type**: ${type}\n`;
+    const name = join('4_acme_platform-engineer', 'outcome.md');
+    const used = saveBeside(box, join('outcomes', name), entry('interview_progress'));
+    const own = join(ws, 'data', 'outcomes', name);
+    mkdirSync(dirname(own), { recursive: true });
+    writeFileSync(own, entry('rejected'));
+    utimesSync(used, new Date(1e12), new Date(1e12)); // older than the other one
+    const r = recordOutcome(box, ws);
+    assert.equal(r.status, 0, said(r));
+    assert.equal(realpathSync(JSON.parse(r.stdout).outcomeDir), dirname(used));
+    assert.match(r.stderr, /has 2 outcome directories/);
+  });
+
+  check(`${SHAPES[shape]}: CAREER_OPS_TRACKER naming the real tracker keeps the folder that holds it`, shape, ({ box, ws, trackerFile }) => {
+    const store = join(box, 'elsewhere', 'store');
+    const got = probe({ CAREER_OPS_ROOT: ws, CAREER_OPS_TRACKER: trackerFile }, ws);
+    assert.equal(got.root, store);
+    assert.equal(got.pdfIndex, join(store, 'data', 'pdf-index.tsv'));
+  });
+
+  check(`${SHAPES[shape]}: outcome folders that cannot be read stop the outcome`, shape, ({ box, ws }) => {
+    const outcomes = join(box, 'elsewhere', 'store', 'data', 'outcomes');
+    mkdirSync(dirname(outcomes), { recursive: true });
+    link(outcomes, outcomes, 'file'); // ELOOP, for the superuser too
+    const r = recordOutcome(box, ws);
+    assert.notEqual(r.status, 0, said(r));
+    assert.equal(existsSync(join(ws, 'data', 'outcomes')), false, 'no second journal');
   });
 }
 

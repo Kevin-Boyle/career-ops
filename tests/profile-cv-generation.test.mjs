@@ -1,7 +1,7 @@
 /** #5494: exercise the opt-in CLI, actual HTML builder and existing CV gates. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -346,6 +346,16 @@ check('a linked tracker generates, unless the PDF index is still kept beside the
     assert.equal(result.status, 0, describeSpawn(result));
     assert.match(readFileSync(join(f.root, 'data/pdf-index.tsv'), 'utf8'), /cv-v1\.pdf/);
     assert.equal(existsSync(index), false);
+  } finally { rmSync(store, { recursive: true, force: true }); }
+}));
+
+check('a linked data folder is refused before anything is published', () => withFixture(f => {
+  const store = realpathSync(mkdtempSync(join(tmpdir(), 'profile linked data ')));
+  try {
+    renameSync(join(f.root, 'data'), join(store, 'jobs'));
+    symlinkSync(join(store, 'jobs'), join(f.root, 'data'), process.platform === 'win32' ? 'junction' : 'dir');
+    f.rejects([], { CAREER_OPS_PDF_INDEX: '' }, /is a link/);
+    assert.equal(existsSync(f.paths.html), false);
   } finally { rmSync(store, { recursive: true, force: true }); }
 }));
 

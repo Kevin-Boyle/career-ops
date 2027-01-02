@@ -541,8 +541,10 @@ export { resolveTrackerPath } from './path-resolver.mjs';
  * saved before that under the folder beside the real tracker is still found:
  * see savedDataPath().
  *
- * One case stays with the folder beside the real tracker: when that folder has
- * a `reports/` of its own, it is a workspace, and is used as one.
+ * Two cases stay with the folder beside the real tracker: when that folder has
+ * a `reports/` of its own, it is a workspace, and is used as one. And when
+ * `CAREER_OPS_TRACKER` names the real tracker, the workspace is the folder that
+ * holds it, unless its `data/` is the very folder the data root links to.
  *
  * @param {string} trackerPath - Tracker path, typically from resolveTrackerPath().
  * @returns {string} Absolute workspace root directory.
@@ -553,6 +555,8 @@ export function resolveWorkspaceRoot(trackerPath) {
   if (configured === trackerPath) return written;
   const linkedDir = dirname(configured);
   if (basename(linkedDir) !== 'data') return written;
+  const sameDataDir = basename(dirname(trackerPath)) === 'data' && canonicalizeTrackerPath(linkedDir) === dirname(trackerPath);
+  if (!sameDataDir && process.env.CAREER_OPS_TRACKER?.trim() && configured !== rawTrackerPath(getDataRoot())) return written;
   const root = canonicalizeTrackerPath(dirname(linkedDir));
   return root === written || holdsReports(written) ? written : root;
 }
@@ -725,7 +729,7 @@ export function resolvePdfIndexPath(trackerPath) {
  * @param {string} path - Raw tracker path from config, env, or the default.
  * @returns {string} Absolute canonical path when the file exists, else resolved path.
  */
-import { canonicalizeTrackerPath, rawTrackerPath, storedSpelling, trackerPathAsConfigured } from './path-resolver.mjs';
+import { canonicalizeTrackerPath, getDataRoot, rawTrackerPath, storedSpelling, trackerPathAsConfigured } from './path-resolver.mjs';
 export { canonicalizeTrackerPath };
 
 /**

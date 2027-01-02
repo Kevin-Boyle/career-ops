@@ -32,7 +32,7 @@
  *     a workflow snapshot and loses that history.
  */
 
-import { readFileSync, readdirSync, existsSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { basename, dirname } from 'path';
@@ -40,7 +40,7 @@ import { parseTrackerRow, resolveColumns, isSeparatorRow, isHeaderRow, parseScor
 import { dataDirsFor, resolveTrackerPath, loadCanonicalStates } from './tracker-utils.mjs';
 import { getCareerOpsRoot } from './path-resolver.mjs';
 import { canonicalOutcome } from './lib/outcome-types.mjs';
-import { outcomePathsFor } from './lib/outcome-dir.mjs';
+import { listOutcomeDirs, outcomePathsFor } from './lib/outcome-dir.mjs';
 import { statusLogPath } from './lib/status-hooks.mjs';
 import { parseStatusLog, replayObservations } from './funnel-velocity.mjs';
 import { LEDGER_SOURCE as CLOSE_STALE_SOURCE } from './close-stale.mjs';
@@ -291,12 +291,10 @@ function loadJournals(outcomesRoots) {
   // split the append-only journal in half. Iterating entries and calling
   // journals.set() per directory meant whichever sorted last won — so which
   // half of the history calibration saw came down to alphabetical order.
-  // outcomePathsFor() puts the most recently written journal first.
+  // outcomePathsFor() puts the one to use first.
   const nums = new Set();
-  const entries = outcomesRoots.filter((dir) => existsSync(dir)).flatMap((dir) => readdirSync(dir, { withFileTypes: true }));
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const numMatch = entry.name.match(/^(\d+)_/);
+  for (const name of outcomesRoots.flatMap((root) => listOutcomeDirs(root))) {
+    const numMatch = name.match(/^(\d+)_/);
     if (numMatch) nums.add(parseInt(numMatch[1], 10));
   }
   for (const num of nums) {

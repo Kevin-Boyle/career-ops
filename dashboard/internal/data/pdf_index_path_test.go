@@ -129,6 +129,15 @@ func TestPDFIndexPathOfLinkedTracker(t *testing.T) {
 				if got := LoadPDFManifest(root)["7"].PDFPath; got != want {
 					t.Fatalf("got %q, want %q (index %s)", got, want, resolvePDFIndexPath(root))
 				}
+				// Named outright, the real tracker brings its own folder.
+				t.Setenv("CAREER_OPS_TRACKER", filepath.Join(store, "applications.md"))
+				beside, err := canonicalPath(filepath.Join(store, "applications.md"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := resolvePDFIndexPath(root), filepath.Join(filepath.Dir(beside), "data", "pdf-index.tsv"); got != want {
+					t.Fatalf("real tracker named: got %s, want %s", got, want)
+				}
 			})
 		}
 	}
