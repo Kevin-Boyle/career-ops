@@ -133,6 +133,24 @@ test('the payday limit is $20,000, and the lowest figure decides', () => {
   assert.equal(parseCompText('$120,000, paid annually').statedPeriod, 'year');
 });
 
+test('a period stated for the figure is used when the payday limit rules the schedule out', () => {
+  // In either order, and for every kind of schedule.
+  for (const schedule of ['Paid monthly', 'Paid biweekly', 'Paid twice a month']) {
+    for (const text of [`${schedule}. Pay per month: $25,000`, `Pay per month: $25,000. ${schedule}.`, `${schedule}. $25,000 payable per month`]) {
+      const r = parseCompText(text);
+      assert.deepEqual([r.min, r.max, r.statedPeriod], [300000, 300000, 'month'], text);
+    }
+  }
+  const yearly = parseCompText('Paid biweekly. Pay per year: $120,000');
+  assert.deepEqual([yearly.min, yearly.statedPeriod], [120000, 'year']);
+  // These describe the payroll, so they do not become the figure's period.
+  for (const text of ['$120,000, paid biweekly, paid a week in arrears', '$120,000, paid biweekly (2 payments per month)']) {
+    const r = parseCompText(text);
+    assert.deepEqual([r.min, r.statedPeriod], [120000, null], text);
+  }
+  assert.equal(parseCompText('Paid biweekly (26 payments per year): $4,000').min, 104000);
+});
+
 test('the payday limit follows the currency', () => {
   assert.deepEqual(range('INR 150,000, paid monthly'), [1800000, 1800000, 'INR', 'year']);
   assert.deepEqual(range('INR 2,500,000, paid monthly'), [2500000, 2500000, 'INR', 'year']);
