@@ -32,15 +32,15 @@
  *     a workflow snapshot and loses that history.
  */
 
-import { readFileSync, readdirSync, existsSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
-import { dirname } from 'path';
+import { basename, dirname } from 'path';
 import { parseTrackerRow, resolveColumns, isSeparatorRow, isHeaderRow, parseScore } from './tracker-parse.mjs';
-import { resolveTrackerPath, resolveWorkspaceRoot, loadCanonicalStates } from './tracker-utils.mjs';
+import { dataDirsFor, resolveTrackerPath, loadCanonicalStates } from './tracker-utils.mjs';
 import { getCareerOpsRoot } from './path-resolver.mjs';
 import { canonicalOutcome } from './lib/outcome-types.mjs';
-import { outcomeDirsFor } from './lib/outcome-dir.mjs';
+import { listOutcomeDirs, outcomePathsFor } from './lib/outcome-dir.mjs';
 import { statusLogPath } from './lib/status-hooks.mjs';
 import { parseStatusLog, replayObservations } from './funnel-velocity.mjs';
 import { LEDGER_SOURCE as CLOSE_STALE_SOURCE } from './close-stale.mjs';
@@ -280,10 +280,9 @@ export function loadTrackerRows(appsFile) {
   return rows;
 }
 
-function loadJournals(workspaceRoot) {
+/** @param {string[]} outcomesRoots - The outcomes folders (see dataDirsFor). */
+function loadJournals(outcomesRoots) {
   const journals = new Map();
-  const dir = join(workspaceRoot, 'data', 'outcomes');
-  if (!existsSync(dir)) return journals;
 
   // Collect the tracker numbers present, then resolve each ONE directory.
   // Directory shape is {num}_{company_slug}_{role_slug} (outcome.mjs), and a
@@ -292,21 +291,20 @@ function loadJournals(workspaceRoot) {
   // split the append-only journal in half. Iterating entries and calling
   // journals.set() per directory meant whichever sorted last won — so which
   // half of the history calibration saw came down to alphabetical order.
-  // outcomeDirsFor() puts the most recently written journal first.
+  // outcomePathsFor() puts the one to use first.
   const nums = new Set();
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const numMatch = entry.name.match(/^(\d+)_/);
+  for (const name of outcomesRoots.flatMap((root) => listOutcomeDirs(root))) {
+    const numMatch = name.match(/^(\d+)_/);
     if (numMatch) nums.add(parseInt(numMatch[1], 10));
   }
   for (const num of nums) {
-    const dirs = outcomeDirsFor(dir, num);
-    const logPath = dirs.length ? join(dir, dirs[0], 'outcome.md') : null;
+    const dirs = outcomePathsFor(outcomesRoots, num);
+    const logPath = dirs.length ? join(dirs[0], 'outcome.md') : null;
     if (!logPath || !existsSync(logPath)) continue;
     const journal = parseOutcomeJournal(readFileSync(logPath, 'utf-8'));
     // A split is reported rather than silently resolved: repairing it means
     // moving a user's recorded artifacts, which a read-only report must not do.
-    if (dirs.length > 1) journal.splitAcross = dirs;
+    if (dirs.length > 1) journal.splitAcross = outcomesRoots.length > 1 ? dirs : dirs.map((path) => basename(path));
     journals.set(num, journal);
   }
   return journals;
@@ -546,9 +544,8 @@ if (isMainModule(import.meta.url)) {
     console.error(`No tracker found at ${appsFile} — nothing to calibrate yet.`);
     process.exit(1);
   }
-  const workspaceRoot = resolveWorkspaceRoot(appsFile);
   const rows = loadTrackerRows(appsFile);
-  const journals = loadJournals(workspaceRoot);
+  const journals = loadJournals(dataDirsFor(appsFile).map((dir) => join(dir, 'outcomes')));
   const states = loadCanonicalStates(STATES_FILE);
   const reached = loadLedgerReached(appsFile, states);
   const closedNoResponse = loadClosedNoResponse(appsFile, rows, states);

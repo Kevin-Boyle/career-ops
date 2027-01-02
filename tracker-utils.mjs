@@ -533,18 +533,18 @@ export { resolveTrackerPath } from './path-resolver.mjs';
  * merge-tracker suite came to read a developer's real `data/pdf-index.tsv`
  * while writing an isolated temp tracker.
  *
- * A linked `data/` keeps the workspace it is configured in. The path from
- * resolveTrackerPath() has every link followed, so with `data/` as a link to a
- * `data` folder somewhere else the tracker sits beside that folder's parent,
- * where no `reports/`, `jds/` or `cv.md` is. The root is then the workspace the
- * link is in, the one resolveWorkspaceRootFor() names (#3169), with its own
- * links followed.
+ * A linked `data/`, or a linked `data/applications.md`, keeps the workspace it
+ * is configured in. The path from resolveTrackerPath() has every link followed,
+ * so the real tracker can sit in a folder with no `reports/`, `jds/` or `cv.md`
+ * beside it. The root is then the workspace the link is in, the one
+ * resolveWorkspaceRootFor() names (#3169), with its own links followed. A file
+ * saved before that under the folder beside the real tracker is still found:
+ * see savedDataPath().
  *
- * Two cases stay with the folder beside the real tracker. A target whose parent
- * has a `reports/` of its own is a workspace, and is used as one. And a link
- * that would move `<root>/data` stays put (a target folder with another name,
- * or only `applications.md` linked): the PDF index, the outcome journals and
- * the hired-share state are saved under that folder.
+ * Two cases stay with the folder beside the real tracker: when that folder has
+ * a `reports/` of its own, it is a workspace, and is used as one. And when
+ * `CAREER_OPS_TRACKER` names the real tracker, the workspace is the folder that
+ * holds it, unless its `data/` is the very folder the data root links to.
  *
  * @param {string} trackerPath - Tracker path, typically from resolveTrackerPath().
  * @returns {string} Absolute workspace root directory.
@@ -553,10 +553,10 @@ export function resolveWorkspaceRoot(trackerPath) {
   const written = workspaceRootAsWritten(trackerPath);
   const configured = trackerPathAsConfigured(trackerPath);
   if (configured === trackerPath) return written;
-  const dataDir = dirname(trackerPath);
   const linkedDir = dirname(configured);
-  // The same data/ folder under both roots, so no saved file moves.
-  if (basename(dataDir) !== 'data' || basename(linkedDir) !== 'data' || canonicalizeTrackerPath(linkedDir) !== dataDir) return written;
+  if (basename(linkedDir) !== 'data') return written;
+  const sameDataDir = basename(dirname(trackerPath)) === 'data' && canonicalizeTrackerPath(linkedDir) === dirname(trackerPath);
+  if (!sameDataDir && process.env.CAREER_OPS_TRACKER?.trim() && configured !== rawTrackerPath(getDataRoot())) return written;
   const root = canonicalizeTrackerPath(dirname(linkedDir));
   return root === written || holdsReports(written) ? written : root;
 }
@@ -598,6 +598,49 @@ export function workspaceRootAsWritten(trackerPath) {
 export function trackerDirInWorkspace(trackerPath) {
   const root = resolveWorkspaceRoot(trackerPath);
   return root === workspaceRootAsWritten(trackerPath) ? dirname(trackerPath) : join(root, 'data');
+}
+
+/**
+ * The `data/` folders that can hold this workspace's saved files: its own, then
+ * the one beside the real tracker. They are one folder unless `data/` links to
+ * a folder with another name, or only `applications.md` is linked. The PDF
+ * index, the outcome journals and the hired-share state were saved in the
+ * second one before resolveWorkspaceRoot() kept the workspace.
+ *
+ * @param {string} trackerPath - Absolute tracker path.
+ * @returns {string[]} One or two absolute folders, the workspace's own first.
+ */
+export function dataDirsFor(trackerPath) {
+  const own = join(resolveWorkspaceRoot(trackerPath), 'data');
+  const beside = join(workspaceRootAsWritten(trackerPath), 'data');
+  return canonicalizeTrackerPath(own) === canonicalizeTrackerPath(beside) ? [own] : [own, beside];
+}
+
+/**
+ * Where a file the scripts keep in `data/` is read and written. A file already
+ * saved in the folder beside the real tracker (see dataDirsFor) stays in use
+ * there, so its contents are neither lost nor split over two files. It also
+ * wins over a file of the same name in the workspace's own `data/`, which
+ * nothing read while the other one was kept. Everything else is in the
+ * workspace's own `data/`.
+ *
+ * @param {string} trackerPath - Absolute tracker path.
+ * @param {string} name - File name inside `data/`.
+ * @returns {string} Absolute path.
+ */
+export function savedDataPath(trackerPath, name) {
+  const [own, beside] = dataDirsFor(trackerPath).map((dir) => join(dir, name));
+  return beside && !isMissing(beside) ? beside : own;
+}
+
+/** Whether nothing is at `path`. One that can't be read is there: unreadable is not missing. */
+function isMissing(path) {
+  try {
+    statSync(path);
+    return false;
+  } catch (err) {
+    return err.code === 'ENOENT' || err.code === 'ENOTDIR';
+  }
 }
 
 /**
@@ -657,7 +700,8 @@ export function trackerLinkDirsFor(rootDir) {
 
 /**
  * Resolve the PDF manifest (`data/pdf-index.tsv`) for the workspace that owns
- * a tracker. `CAREER_OPS_PDF_INDEX` overrides it explicitly.
+ * a tracker, or the one already saved beside the real tracker (see
+ * savedDataPath). `CAREER_OPS_PDF_INDEX` overrides it explicitly.
  *
  * One definition for every reader, because the manifest path was previously
  * rebuilt from a literal in each script — and each picked its own base
@@ -671,7 +715,7 @@ export function trackerLinkDirsFor(rootDir) {
  */
 export function resolvePdfIndexPath(trackerPath) {
   return process.env.CAREER_OPS_PDF_INDEX
-    || join(resolveWorkspaceRoot(trackerPath), 'data', 'pdf-index.tsv');
+    || savedDataPath(trackerPath, 'pdf-index.tsv');
 }
 
 /**
@@ -685,7 +729,7 @@ export function resolvePdfIndexPath(trackerPath) {
  * @param {string} path - Raw tracker path from config, env, or the default.
  * @returns {string} Absolute canonical path when the file exists, else resolved path.
  */
-import { canonicalizeTrackerPath, rawTrackerPath, storedSpelling, trackerPathAsConfigured } from './path-resolver.mjs';
+import { canonicalizeTrackerPath, getDataRoot, rawTrackerPath, storedSpelling, trackerPathAsConfigured } from './path-resolver.mjs';
 export { canonicalizeTrackerPath };
 
 /**

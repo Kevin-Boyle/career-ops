@@ -385,6 +385,20 @@ export function trackerPathAsConfigured(trackerPath) {
 }
 
 /**
+ * What to put in CAREER_OPS_TRACKER for a script started on `trackerPath`: the
+ * configured tracker as it is configured, so that the child finds the same
+ * workspace. Its real path would name the folder a link leads to. Any other
+ * path comes back as it is.
+ *
+ * @param {string} trackerPath - Absolute tracker path.
+ * @returns {string}
+ */
+export function trackerPathForChild(trackerPath) {
+  const raw = rawTrackerPath(getDataRoot());
+  return canonicalizeTrackerPath(raw) === trackerPath ? raw : trackerPath;
+}
+
+/**
  * The default pipeline inbox, whatever lane is set: root/data/pipeline.md,
  * or a legacy root/pipeline.md when only that one exists.
  *

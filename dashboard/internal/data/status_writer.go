@@ -126,7 +126,11 @@ func runStatusWriter(dataRoot string, app model.CareerApplication, status, note 
 	if err != nil {
 		return err
 	}
-	tracker, err := canonicalPath(resolveTrackerPath(dataRoot))
+	configured, err := filepath.Abs(resolveTrackerPath(dataRoot))
+	if err != nil {
+		return fmt.Errorf("resolve tracker path: %w", err)
+	}
+	tracker, err := canonicalPath(configured)
 	if err != nil {
 		return fmt.Errorf("resolve tracker path: %w", err)
 	}
@@ -204,6 +208,8 @@ func runStatusWriter(dataRoot string, app model.CareerApplication, status, note 
 	cmd.Dir = filepath.Dir(script)
 	// Pass the exact reader target, including legacy/relative overrides, rather
 	// than letting the child's cwd or inherited root choose a different tracker.
+	// It goes as configured, links not followed: the child works the workspace
+	// out from it, and follows the links itself for the lock.
 	boundedWait := func(name string) string {
 		wait := envMilliseconds(name, 10*time.Second)
 		if wait > 10*time.Second {
@@ -211,7 +217,7 @@ func runStatusWriter(dataRoot string, app model.CareerApplication, status, note 
 		}
 		return strconv.FormatInt(wait.Milliseconds(), 10)
 	}
-	cmd.Env = append(cmd.Environ(), "CAREER_OPS_ROOT="+root, "CAREER_OPS_TRACKER="+tracker,
+	cmd.Env = append(cmd.Environ(), "CAREER_OPS_ROOT="+root, "CAREER_OPS_TRACKER="+configured,
 		"CAREER_OPS_TRACKER_LOCK_TIMEOUT_MS="+boundedWait("CAREER_OPS_TRACKER_LOCK_TIMEOUT_MS"),
 		"CAREER_OPS_FOLLOWUPS_LOCK_TIMEOUT_MS="+boundedWait("CAREER_OPS_FOLLOWUPS_LOCK_TIMEOUT_MS"))
 	var stderr bytes.Buffer
