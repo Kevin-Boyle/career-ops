@@ -1,0 +1,38 @@
+name: Trial - own tests on Windows
+on:
+  push:
+    branches: ['ci-trial/linked-data-other-name-windows']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - name: Keep temp on the D drive, as the project does
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/tmp"
+          {
+            echo "TEMP=$RUNNER_TEMP\\tmp"
+            echo "TMP=$RUNNER_TEMP\\tmp"
+          } >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: dashboard/go.mod
+          cache: false
+      - run: npm install --ignore-scripts
+      - run: node --experimental-strip-types --test --test-reporter=spec tests/workspace-root-linked-data.test.mjs tests/profile-cv-generation.test.mjs tests/outcome-journal-fork.test.mjs
+      - if: always()
+        working-directory: dashboard
+        run: go test -v -run "PDFIndex|DashboardStatus|LinkedTracker" ./internal/data
+      - if: always()
+        working-directory: dashboard
+        run: go test ./...
