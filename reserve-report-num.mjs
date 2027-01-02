@@ -171,20 +171,18 @@ function reportNumbersInRow({ report, notes }) {
 // here goes to a new job that then replaces this one. Another table can start with
 // a year or an ID, and the next report would be numbered after it. So outside the
 // tracker's own table a row counts only when its Report starts with a number, or
-// when it has a date in Date and goes on past Status.
+// when it has a date in Date and something after Status.
 function numbersInShortRow(line, colmap, inTracker) {
-  const cells = splitTrackerCells(line).map(cell => cell.trim());
+  // A missing cell moves the later ones to the left, so a link to a scan digest can
+  // stand where a report number is read. It names no report, whatever its label.
+  const cells = splitTrackerCells(line).map(cell =>
+    cell.replace(/\[[^[\]]*\]\(<?(?:[^)]*[\\/])?\d{4}-\d{2}-\d{2}\.md[^)]*\)/gi, '').trim());
   if (cells[0] !== '' || !/^\d+\.?(?:\s|$)/.test(cells[colmap.num] ?? '')) return [];
-  const dated = /^\d{4}-\d{2}-\d{2}/.test(cells[colmap.date] ?? '') && cells.length > colmap.status + 1;
+  const dated = /^\d{4}-\d{2}-\d{2}/.test(cells[colmap.date] ?? '') && cells.slice(colmap.status + 1).some(Boolean);
   if (!inTracker && !dated && !/^\[\d+\]/.test(cells[colmap.report] ?? '')) return [];
-  // A cell missing further left moves Report to the left, and Notes into its place,
-  // so a link to a scan digest can stand there.
-  const reportIn = (cell, at) => {
-    if (at === colmap.report) return cell.replace(/\[[^\]]*\]\(<?(?:[^)]*[\\/])?\d{4}-\d{2}-\d{2}\.md[^)]*\)/gi, '');
-    return at < colmap.report && /^\[\d+\](?:\(|$)/.test(cell) ? cell : '';
-  };
+  const isReport = (cell, at) => at === colmap.report || (at < colmap.report && /^\[\d+\](?:\(|$)/.test(cell));
   return [parseInt(cells[colmap.num], 10), ...cells.flatMap((cell, at) =>
-    reportNumbersInRow({ report: reportIn(cell, at), notes: cell }))].filter(Number.isSafeInteger);
+    reportNumbersInRow({ report: isReport(cell, at) ? cell : '', notes: cell }))].filter(Number.isSafeInteger);
 }
 
 function occupiedFromTracker(trackerPath) {
