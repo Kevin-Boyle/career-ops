@@ -326,6 +326,29 @@ check('a tracker in another workspace fails preflight instead of checking one CV
   } finally { rmSync(other, { recursive: true, force: true }); }
 }));
 
+check('a linked tracker generates, unless the PDF index is still kept beside the real one', () => withFixture(f => {
+  const store = realpathSync(mkdtempSync(join(tmpdir(), 'profile linked tracker ')));
+  try {
+    writeFileSync(join(store, 'applications.md'), '');
+    try {
+      symlinkSync(join(store, 'applications.md'), join(f.root, 'data/applications.md'), 'file');
+    } catch (err) {
+      if (err.code !== 'EPERM' && err.code !== 'EACCES') throw err;
+      return; // This account cannot create a symlink.
+    }
+    const index = join(store, 'data/pdf-index.tsv');
+    mkdirSync(join(store, 'data'));
+    writeFileSync(index, '');
+    f.rejects([], { CAREER_OPS_PDF_INDEX: '' }, /PDF index kept at/);
+    assert.equal(existsSync(f.paths.html), false);
+    rmSync(index);
+    const result = f.cli([], { CAREER_OPS_PDF_INDEX: '' });
+    assert.equal(result.status, 0, describeSpawn(result));
+    assert.match(readFileSync(join(f.root, 'data/pdf-index.tsv'), 'utf8'), /cv-v1\.pdf/);
+    assert.equal(existsSync(index), false);
+  } finally { rmSync(store, { recursive: true, force: true }); }
+}));
+
 check('existing HTML cannot bypass selection verification or be overwritten', () => withFixture(f => {
   const html = '<html><body>previous unverified artifact</body></html>';
   writeFileSync(f.paths.html, html);

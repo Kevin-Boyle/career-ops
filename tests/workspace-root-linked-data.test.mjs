@@ -2,9 +2,9 @@
 // folder keeps the workspace it is configured in.
 //
 // resolveTrackerPath() follows links, which the tracker lock needs. The scripts
-// then took the workspace from that real path, so with `data/` as a link to a
-// `data` folder somewhere else they looked for `reports/`, `jds/` and `cv.md`
-// beside the link's target:
+// then took the workspace from that real path, so with `data/` or only
+// `data/applications.md` as a link they looked for `reports/`, `jds/` and
+// `cv.md` beside the link's target:
 //
 //   - outcome.mjs saved "posting could not be reached" and "No CV source file
 //     found" and exited 0, with the posting and the CV in the workspace;
@@ -12,10 +12,9 @@
 //   - tracker.mjs left the pay columns of its index empty, with the report a
 //     row links right there.
 //
-// Where the link would move `<root>/data` (a target folder with another name,
-// only `applications.md` linked), or its target is a workspace of its own,
-// nothing changes: saved files are under that folder. A posting that a move to
-// Interview saved beside the link's target is still found.
+// A target that is a workspace of its own is still used as one. What the scripts
+// saved beside the link's target before is still found: a posting, the PDF
+// index, the hired-share answers and the outcome journals.
 //
 // Every script runs in its own process with only the settings a check names, so the
 // runner's own settings stay as they are.
@@ -23,7 +22,7 @@ import { pass, fail, warn, ROOT, NODE, isolatedBatchStatePath } from './helpers.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
@@ -61,16 +60,13 @@ comp_type: "base"
 \`\`\`
 `;
 
-// How the workspace reaches its tracker. `plain` is the control, and `folder`
-// is the one that keeps its workspace. In `renamed` and `file` the link would
-// move `<root>/data`, so they stay as they were.
+// How the workspace reaches its tracker. `plain` is the control.
 const SHAPES = {
   plain: 'a plain data/ folder',
   folder: 'data/ linked to a folder called data',
   renamed: 'data/ linked to a folder with another name',
   file: 'only applications.md linked',
 };
-const KEEPS_WORKSPACE = ['plain', 'folder'];
 
 class NoSymlinks extends Error {}
 
@@ -219,7 +215,7 @@ function recordOutcome(box, ws) {
   return run(['--import', pathToFileURL(preload).href, join(ROOT, 'outcome.mjs'), '4', 'rejected', '--json'], { CAREER_OPS_ROOT: ws }, ws);
 }
 
-for (const shape of KEEPS_WORKSPACE) {
+for (const shape of Object.keys(SHAPES)) {
   const label = SHAPES[shape];
 
   check(`${label}: the workspace and the PDF index are the configured ones`, shape, ({ ws }) => {
@@ -260,6 +256,12 @@ for (const shape of KEEPS_WORKSPACE) {
     const row = readFileSync(trackerFile, 'utf8').split('\n').find((line) => line.includes('Globex'));
     assert.ok(row, `no Globex row: ${said(r)}`);
     assert.ok(row.includes(GLOBEX_LINK), row);
+  });
+
+  check(`${label}: followup-cadence.mjs finds the report a row links`, shape, ({ ws }) => {
+    const r = run([join(ROOT, 'followup-cadence.mjs'), '--json'], { CAREER_OPS_ROOT: ws }, ws);
+    assert.equal(r.status, 0, said(r));
+    assert.ok(r.stdout.includes(`"reportPath": "${REPORT}"`), said(r));
   });
 }
 
@@ -311,17 +313,99 @@ check('a posting saved beside the link\'s target is not archived a second time',
   assert.deepEqual(JSON.parse(r.stdout), { attempted: false, reason: 'already-captured' });
 });
 
-for (const shape of ['renamed', 'file']) {
-  check(`${SHAPES[shape]}: the files saved under the folder beside the real tracker stay where they are`, shape, ({ box, ws }) => {
-    const beside = join(box, 'elsewhere', 'store');
-    const got = probe({ CAREER_OPS_ROOT: ws }, ws);
-    assert.equal(got.root, beside);
-    assert.equal(got.pdfIndex, join(beside, 'data', 'pdf-index.tsv'));
+// Files saved before the workspace was kept are in <box>/elsewhere/store/data.
+const LINKED = ['renamed', 'file'];
+const SAVED_PDF_ROW = '12\toutput/cv-acme.pdf\t\tletter\t2026-10-02\tcv\n';
+
+/** Save `text` as `name` in the data/ folder beside the real tracker. */
+function saveBeside(box, name, text) {
+  const file = join(box, 'elsewhere', 'store', 'data', name);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return file;
+}
+
+function hire(trackerFile) {
+  writeFileSync(trackerFile, TRACKER.replace('| Interview |', '| Hired |'));
+}
+
+function hiredShare(ws, ...args) {
+  const r = run([join(ROOT, 'hired-share.mjs'), ...args], { CAREER_OPS_ROOT: ws }, ws);
+  assert.equal(r.status, 0, said(r));
+  return r.stdout;
+}
+
+const NEVER = JSON.stringify({ byReport: { 12: { status: 'never', askedAt: '2026-10-03T00:00:00.000Z' } } });
+
+for (const shape of LINKED) {
+  const label = SHAPES[shape];
+
+  check(`${label}: a PDF index saved beside the real tracker stays in use`, shape, ({ box, ws }) => {
+    writeFileSync(join(ws, 'output', 'cv-acme.pdf'), '%PDF-1.4 made up');
+    const index = saveBeside(box, 'pdf-index.tsv', SAVED_PDF_ROW);
+    // One in the workspace's own data/ is older: nothing read it while the other was kept.
+    writeFileSync(join(ws, 'data', 'pdf-index.tsv'), SAVED_PDF_ROW.replace('cv-acme', 'cv-old'));
+    assert.equal(probe({ CAREER_OPS_ROOT: ws }, ws).pdfIndex, index);
+    const r = run([join(ROOT, 'find.mjs'), 'acme', '--json'], { CAREER_OPS_ROOT: ws }, ws);
+    assert.equal(r.status, 0, said(r));
+    assert.match(r.stdout, /output\/cv-acme\.pdf/);
+  });
+
+  check(`${label}: a "never ask again" saved beside the real tracker is still honoured`, shape, ({ box, ws, trackerFile }) => {
+    hire(trackerFile);
+    const state = saveBeside(box, '.hired-share-state.json', NEVER);
+    assert.deepEqual(JSON.parse(hiredShare(ws, '--status')).askable, []);
+    hiredShare(ws, '--report', '12', '--mark', 'shared');
+    assert.equal(JSON.parse(readFileSync(state, 'utf8')).byReport[12].status, 'shared', 'the answer is written where the file is');
+    assert.equal(existsSync(join(ws, 'data', '.hired-share-state.json')), false, 'and not split over two files');
+  });
+
+  check(`${label}: a first answer is saved in the workspace's own data/`, shape, ({ ws, trackerFile }) => {
+    hire(trackerFile);
+    hiredShare(ws, '--report', '12', '--mark', 'never');
+    assert.match(readFileSync(join(ws, 'data', '.hired-share-state.json'), 'utf8'), /"never"/);
+  });
+
+  check(`${label}: an outcome journal saved beside the real tracker goes on there`, shape, ({ box, ws }) => {
+    const log = saveBeside(box, join('outcomes', '4_acme_platform-engineer', 'outcome.md'),
+      '# Outcome\n\n## Entry: 2026-10-02\n\n- **Date**: 2026-10-02\n- **Outcome Type**: interview_progress\n');
     const r = recordOutcome(box, ws);
     assert.equal(r.status, 0, said(r));
-    assert.equal(realpathSync(JSON.parse(r.stdout).outcomeDir), join(beside, 'data', 'outcomes', '4_acme_platform-engineer'));
+    assert.equal(realpathSync(JSON.parse(r.stdout).outcomeDir), dirname(log));
+    const types = [...readFileSync(log, 'utf8').matchAll(/\*\*Outcome Type\*\*: (\S+)/g)].map((m) => m[1]);
+    assert.deepEqual(types, ['interview_progress', 'rejected']);
+    assert.equal(existsSync(join(ws, 'data', 'outcomes')), false, 'no second journal folder');
+  });
+
+  check(`${label}: calibrate.mjs reads the journals beside the real tracker and in the workspace`, shape, ({ box, ws, trackerFile }) => {
+    // Both rows say Rejected. Only their journals say that they reached an interview.
+    writeFileSync(trackerFile, `${TRACKER.replace('| Interview |', '| Rejected |')}| 5 | 2026-10-01 | Globex | Data Engineer | 4.2/5 | Rejected | ❌ | | | |\n`);
+    const journal = '# Outcome\n\n## Entry: 2026-10-02\n\n- **Date**: 2026-10-02\n- **Outcome Type**: interview_progress\n';
+    saveBeside(box, join('outcomes', '4_acme_platform-engineer', 'outcome.md'), journal);
+    const own = join(ws, 'data', 'outcomes', '5_globex_data-engineer');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'outcome.md'), `${journal}\n## Entry: 2026-10-03\n\n- **Date**: 2026-10-03\n- **Outcome Type**: rejected\n`);
+    const r = run([join(ROOT, 'calibrate.mjs'), '--json'], { CAREER_OPS_ROOT: ws }, ws);
+    assert.equal(r.status, 0, said(r));
+    assert.equal(JSON.parse(r.stdout).bands.reduce((sum, band) => sum + band.interviews, 0), 2, r.stdout);
   });
 }
+
+check('a file beside the real tracker that cannot be read counts as there', 'renamed', ({ box, ws }) => {
+  // A link to itself fails with ELOOP for every account, the superuser included.
+  const index = join(box, 'elsewhere', 'store', 'data', 'pdf-index.tsv');
+  mkdirSync(dirname(index));
+  link(index, index, 'file');
+  assert.equal(probe({ CAREER_OPS_ROOT: ws }, ws).pdfIndex, index);
+});
+
+check('only applications.md linked into another workspace: that workspace is still the one used', 'file', ({ box, ws }) => {
+  const other = join(box, 'elsewhere', 'store');
+  fill(other);
+  const got = probe({ CAREER_OPS_ROOT: ws }, ws);
+  assert.equal(got.root, other);
+  assert.equal(got.pdfIndex, join(other, 'data', 'pdf-index.tsv'));
+});
 
 check('data/ linked into another workspace: that workspace is still the one used', 'folder', ({ box, ws }) => {
   // The link's target has a reports/ of its own, with the row's report in it.

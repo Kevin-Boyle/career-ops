@@ -15,7 +15,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname, relative, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { loadYaml } from './lib/yaml-document.mjs';
-import { loadCanonicalStates, foldStatusInput, stripStatusDecoration } from './tracker-utils.mjs';
+import { loadCanonicalStates, foldStatusInput, stripStatusDecoration, trackerLinkDirsFor } from './tracker-utils.mjs';
 import { resolveColumns, parseTrackerRow, firstLinkTarget, statusDateInCell } from './tracker-parse.mjs';
 import { getCareerOpsRoot, getProfilePath, resolveTrackerPath } from './path-resolver.mjs';
 import { localToday } from './lib/local-today.mjs';
@@ -1117,11 +1117,13 @@ export function resolveReportPath(reportField, appsFile = APPS_FILE, repoRoot = 
   // directory, `(../reports/file.md)` (PR #760). Try the tracker-relative path
   // first. A link with no `..` segment is also tried from the repo root, which
   // is where the unmigrated shape actually lives. A `..` segment is not given
-  // that second try, so the link cannot walk out of reports/.
-  const candidates = [join(dirname(appsFile), target)];
+  // that second try, so the link cannot walk out of reports/. In a linked data/
+  // the tracker directory is the one the link is in, not only the real one.
+  const linkDirs = appsFile === APPS_FILE ? trackerLinkDirsFor(CAREER_OPS) : [dirname(appsFile)];
+  const candidates = linkDirs.map((dir) => join(dir, target));
   if (!target.startsWith('/') && !target.split(/[\\/]/).includes('..')) {
     const fromRoot = join(repoRoot, target);
-    if (fromRoot !== candidates[0]) candidates.push(fromRoot);
+    if (!candidates.includes(fromRoot)) candidates.push(fromRoot);
   }
   for (const fullPath of candidates) {
     const repoRelative = relative(repoRoot, fullPath).split(sep).join('/');

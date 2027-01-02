@@ -19,7 +19,7 @@
  */
 
 import { constants, statSync, openSync, fstatSync, closeSync, readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, linkSync, copyFileSync, rmSync, realpathSync } from 'fs';
-import { join, dirname, resolve, extname } from 'path';
+import { basename, join, dirname, resolve, extname } from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
@@ -32,6 +32,7 @@ import { roleFuzzyMatch } from './role-matcher.mjs';
 import { kebab } from './lib/output-names.mjs';
 import {
   captureDirsFor,
+  dataDirsFor,
   companiesMatchIgnoringCorporateForm,
   normalizeCompany,
   pathIsInsideCanonical,
@@ -253,17 +254,20 @@ const repoRoot = resolveWorkspaceRoot(appsFile);
 // and split an append-only journal in half — with every reader keying on the
 // leading `{num}_` and picking whichever it read last. The row NUMBER is the
 // identity; the slugs are a label on it.
-const outcomesRoot = join(repoRoot, 'data', 'outcomes');
-const { name: outcomeDirName, existing: existingOutcomeDirs } =
-  resolveOutcomeDir(outcomesRoot, matchedRow.num, `${matchedRow.num}_${companySlug}_${roleSlug}`);
-const outcomeDir = join(outcomesRoot, outcomeDirName);
+// A linked data/ can have a journal in a second folder, from before the workspace
+// was kept (dataDirsFor); it goes on there. A new one starts in the first.
+const outcomesRoots = dataDirsFor(appsFile).map((dir) => join(dir, 'outcomes'));
+const { path: outcomeDir, existing: existingOutcomeDirs } =
+  resolveOutcomeDir(outcomesRoots, matchedRow.num, `${matchedRow.num}_${companySlug}_${roleSlug}`);
 // A split that predates this fix is not repaired automatically — moving a
 // user's recorded artifacts is not this command's job — but it is said out
 // loud, because until it is merged some readers will see only one half.
 if (existingOutcomeDirs.length > 1) {
+  // Two folders can hold a directory of the same name: only the path tells them apart.
+  const label = (path) => (outcomesRoots.length > 1 ? path : basename(path));
   console.error(
     `⚠ #${matchedRow.num} has ${existingOutcomeDirs.length} outcome directories, so its journal is split: ` +
-    `${existingOutcomeDirs.join(', ')}. Appending to ${outcomeDirName} (most recently written). ` +
+    `${existingOutcomeDirs.map(label).join(', ')}. Appending to ${label(outcomeDir)} (most recently written). ` +
     'Merge the entries into one directory to get a single history.',
   );
 }

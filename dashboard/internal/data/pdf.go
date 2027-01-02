@@ -1,12 +1,15 @@
 package data
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/santifer/career-ops/dashboard/internal/model"
 )
@@ -98,16 +101,44 @@ func pdfWorkspaceRootForTracker(tracker string) string {
 }
 
 // resolvePDFIndexPath mirrors tracker-utils.mjs: an explicit override wins
-// (relative to cwd), otherwise the index follows the tracker workspace.
+// (relative to cwd), otherwise the index follows the tracker workspace. With a
+// linked data/ or data/applications.md that is the workspace the link is in,
+// unless the folder beside the real tracker is a workspace (it has reports/) or
+// already holds an index, which then stays in use.
 func resolvePDFIndexPath(careerOpsPath string) string {
 	if override := os.Getenv("CAREER_OPS_PDF_INDEX"); override != "" {
 		return override
 	}
-	tracker := resolveTrackerPath(careerOpsPath)
+	configured := resolveTrackerPath(careerOpsPath)
+	tracker := configured
 	if canonical, err := canonicalPath(tracker); err == nil {
 		tracker = canonical
 	}
-	return filepath.Join(pdfWorkspaceRootForTracker(tracker), "data", "pdf-index.tsv")
+	beside := pdfWorkspaceRootForTracker(tracker)
+	index := filepath.Join(beside, "data", "pdf-index.tsv")
+	if filepath.Base(filepath.Dir(configured)) != "data" || holdsReports(beside) {
+		return index
+	}
+	// An index that can't be read is there: unreadable is not missing.
+	if _, err := os.Stat(index); err == nil || !isNotThere(err) {
+		return index
+	}
+	return filepath.Join(pdfWorkspaceRootForTracker(configured), "data", "pdf-index.tsv")
+}
+
+// holdsReports says whether root has a reports/ folder. One that can't be read counts.
+func holdsReports(root string) bool {
+	info, err := os.Stat(filepath.Join(root, "reports"))
+	if err != nil {
+		return !isNotThere(err)
+	}
+	return info.IsDir()
+}
+
+// isNotThere says whether a stat failed because nothing is at the path, also
+// when a parent of it is a file.
+func isNotThere(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // LoadPDFEntriesByPath reads the selected PDF index and returns CV entries indexed

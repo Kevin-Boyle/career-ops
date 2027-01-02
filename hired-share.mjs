@@ -32,7 +32,7 @@ import { execFileSync } from 'child_process';
 import { flagValue, hasFlag, validateFlags } from './lib/cli-flags.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 import { parseTrackerRow, resolveColumns, isSeparatorRow, isHeaderRow, parseMarkdownLinks, extractTrackerReportNumbers } from './tracker-parse.mjs';
-import { resolveTrackerPath, resolveWorkspaceRoot, writeFileAtomic, acquireTrackerLock, loadCanonicalStates, resolveCanonicalStateId } from './tracker-utils.mjs';
+import { resolveTrackerPath, resolveWorkspaceRoot, savedDataPath, writeFileAtomic, acquireTrackerLock, loadCanonicalStates, resolveCanonicalStateId } from './tracker-utils.mjs';
 import { getCareerOpsRoot } from './path-resolver.mjs';
 import { parsedScanHistory } from './lib/scan-history-columns.mjs';
 import { parseStatusLog, replayObservations } from './funnel-velocity.mjs';
@@ -81,10 +81,9 @@ class StateError extends Error {
   constructor(message) { super(message); this.name = 'StateError'; }
 }
 
-/** State file: the entire anti-nag memory. User layer, gitignored with data/. */
-function statePath(root) { return join(root, 'data', '.hired-share-state.json'); }
-function loadState(root) {
-  const p = statePath(root);
+const STATE_FILE = '.hired-share-state.json';
+/** @param {string} p - State file: the entire anti-nag memory. User layer, gitignored with data/. */
+function loadState(p) {
   // Absent is a first run — an empty memory is the correct answer.
   if (!existsSync(p)) return { byReport: {} };
   let raw;
@@ -125,10 +124,9 @@ function loadState(root) {
 // leaves a half-written file. That file then fails to parse, which is exactly
 // the condition the guard above now refuses to paper over: the non-atomic write
 // is what MANUFACTURES the corruption the silent reset used to hide.
-function saveState(root, s) {
+function saveState(p, s) {
   // A root on the legacy layout (applications.md at the top, no data/) still
   // resolves its hires, so data/ may not exist yet when the answer is recorded.
-  const p = statePath(root);
   mkdirSync(dirname(p), { recursive: true });
   writeFileAtomic(p, JSON.stringify(s, null, 2) + '\n');
 }
@@ -184,15 +182,15 @@ function stateKeyFor(state, report) {
   return id in byReport ? id : matches[0];
 }
 
-async function recordDecision(root, report, status) {
-  mkdirSync(join(root, 'data'), { recursive: true });
-  const lock = await acquireTrackerLock(`${statePath(root)}.lock`, { tracker: statePath(root) });
+async function recordDecision(statePath, report, status) {
+  mkdirSync(dirname(statePath), { recursive: true });
+  const lock = await acquireTrackerLock(`${statePath}.lock`, { tracker: statePath });
   try {
-    const state = loadState(root);
+    const state = loadState(statePath);
     const key = stateKeyFor(state, report);
     if (status === 'drafted' && state.byReport[key]?.status === 'never') return;
     state.byReport[key] = { status, askedAt: new Date().toISOString() };
-    saveState(root, state);
+    saveState(statePath, state);
   } finally {
     lock.release();
   }
@@ -454,11 +452,14 @@ async function main() {
   // Default to the configured data root (CAREER_OPS_ROOT / CAREER_OPS_DATA_DIR /
   // .career-ops-data marker), not process.cwd(): with the user layer outside the
   // checkout, the cwd-derived root found no tracker and reported no hires.
-  const root = flagValue(args, '--root') || resolveWorkspaceRoot(resolveTrackerPath(getCareerOpsRoot()));
+  const givenRoot = flagValue(args, '--root');
+  const root = givenRoot || resolveWorkspaceRoot(resolveTrackerPath(getCareerOpsRoot()));
   const trackerPath = resolveTrackerPath(root);
+  // An answer already saved beside a linked tracker stays in use (savedDataPath).
+  const statePath = givenRoot ? join(root, 'data', STATE_FILE) : savedDataPath(trackerPath, STATE_FILE);
   const tracker = existsSync(trackerPath) ? readFileSync(trackerPath, 'utf8') : '';
   const hires = hiredRows(tracker);
-  const state = loadState(root);
+  const state = loadState(statePath);
 
   if (hasFlag(args, '--status')) {
     // For the agent's post-update moment: which hires were never asked, and
@@ -490,7 +491,7 @@ async function main() {
   const mark = flagValue(args, '--mark');
   if (mark) {
     if (!['shared', 'later', 'never'].includes(mark)) { console.error(`--mark must be shared|later|never.\n\n${USAGE}`); process.exitCode = 1; return; }
-    await recordDecision(root, hire.report, mark);
+    await recordDecision(statePath, hire.report, mark);
     console.log(`report #${hire.report} marked "${mark}"${mark === 'never' ? ' — this hire will never be brought up again' : ''}.`);
     return;
   }
@@ -538,7 +539,7 @@ async function main() {
 
   if (hasFlag(args, '--dry-run')) return;
 
-  await recordDecision(root, hire.report, 'drafted');
+  await recordDecision(statePath, hire.report, 'drafted');
 
   if (hasFlag(args, '--open')) {
     if (!openInBrowser(url)) console.log('(could not open a browser here — copy the URL above)');
