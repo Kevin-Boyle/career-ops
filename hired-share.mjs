@@ -130,10 +130,14 @@ function loadState(p) {
 function loadStates([inUse, ...others]) {
   const state = loadState(inUse);
   for (const other of others) {
-    for (const [report, answer] of Object.entries(loadState(other).byReport)) {
+    const second = loadState(other);
+    for (const report of Object.keys(second.byReport)) {
+      const answer = second.byReport[stateKeyFor(second, report)];
       const key = stateKeyFor(state, report);
       const known = state.byReport[key];
-      if (!known || Date.parse(answer?.askedAt) > Date.parse(known.askedAt)) state.byReport[key] = answer;
+      const newer = Date.parse(answer?.askedAt) - Date.parse(known?.askedAt);
+      // Without two dates to compare, only a "never" replaces an answer.
+      if (!known || newer > 0 || (Number.isNaN(newer) && answer?.status === 'never')) state.byReport[key] = answer;
     }
   }
   return state;

@@ -373,8 +373,15 @@ for (const shape of LINKED) {
   check(`${label}: a "never ask again" in either of two files holds`, shape, ({ box, ws, trackerFile }) => {
     hire(trackerFile);
     saveBeside(box, '.hired-share-state.json', JSON.stringify({ byReport: { 12: { status: 'later', askedAt: '2026-09-01T00:00:00.000Z' } } }));
-    writeFileSync(join(ws, 'data', '.hired-share-state.json'), NEVER);
-    assert.deepEqual(JSON.parse(hiredShare(ws, '--status')).askable, []);
+    for (const byReport of [
+      JSON.parse(NEVER).byReport,
+      { 12: { status: 'never' } }, // no date to compare
+      { '012': { status: 'never', askedAt: '2026-09-15T00:00:00.000Z' }, 12: { status: 'later', askedAt: '2026-09-20T00:00:00.000Z' } },
+    ]) {
+      writeFileSync(join(ws, 'data', '.hired-share-state.json'), JSON.stringify({ byReport }));
+      const { askable } = JSON.parse(hiredShare(ws, '--status'));
+      assert.deepEqual(askable, [], JSON.stringify(byReport));
+    }
   });
 
   check(`${label}: a first answer is saved in the workspace's own data/`, shape, ({ ws, trackerFile }) => {
