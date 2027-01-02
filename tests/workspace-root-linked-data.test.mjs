@@ -436,7 +436,7 @@ for (const shape of LINKED) {
     mkdirSync(dirname(outcomes), { recursive: true });
     link(outcomes, outcomes, 'file'); // ELOOP, for the superuser too
     const r = recordOutcome(box, ws);
-    assert.notEqual(r.status, 0, said(r));
+    assert.equal(r.status, 1, said(r));
     assert.equal(existsSync(join(ws, 'data', 'outcomes')), false, 'no second journal');
   });
 }
