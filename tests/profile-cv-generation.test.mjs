@@ -354,7 +354,9 @@ check('a linked data folder is refused before anything is published', () => with
   try {
     renameSync(join(f.root, 'data'), join(store, 'jobs'));
     symlinkSync(join(store, 'jobs'), join(f.root, 'data'), process.platform === 'win32' ? 'junction' : 'dir');
-    f.rejects([], { CAREER_OPS_PDF_INDEX: '' }, /is a link/);
+    for (const index of ['', join(f.root, 'data/pdf-index.tsv')]) {
+      f.rejects([], { CAREER_OPS_PDF_INDEX: index }, /is a link/);
+    }
     assert.equal(existsSync(f.paths.html), false);
   } finally { rmSync(store, { recursive: true, force: true }); }
 }));

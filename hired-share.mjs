@@ -32,7 +32,7 @@ import { execFileSync } from 'child_process';
 import { flagValue, hasFlag, validateFlags } from './lib/cli-flags.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 import { parseTrackerRow, resolveColumns, isSeparatorRow, isHeaderRow, parseMarkdownLinks, extractTrackerReportNumbers } from './tracker-parse.mjs';
-import { resolveTrackerPath, resolveWorkspaceRoot, savedDataPath, writeFileAtomic, acquireTrackerLock, loadCanonicalStates, resolveCanonicalStateId } from './tracker-utils.mjs';
+import { dataDirsFor, resolveTrackerPath, resolveWorkspaceRoot, savedDataPath, writeFileAtomic, acquireTrackerLock, loadCanonicalStates, resolveCanonicalStateId } from './tracker-utils.mjs';
 import { getCareerOpsRoot } from './path-resolver.mjs';
 import { parsedScanHistory } from './lib/scan-history-columns.mjs';
 import { parseStatusLog, replayObservations } from './funnel-velocity.mjs';
@@ -119,6 +119,26 @@ function loadState(p) {
     throw new StateError(`${p} is not valid JSON (${String(err.message).split('\n')[0]})`);
   }
 }
+/**
+ * The answers in the state file, plus those in a second one. A linked tracker
+ * can have both (dataDirsFor), and an answer in either one was given: per
+ * report the newest counts, so a "never" in the file not in use still holds.
+ *
+ * @param {string[]} paths - The state file in use, then any other.
+ * @returns {{byReport: Record<string, any>}}
+ */
+function loadStates([inUse, ...others]) {
+  const state = loadState(inUse);
+  for (const other of others) {
+    for (const [report, answer] of Object.entries(loadState(other).byReport)) {
+      const key = stateKeyFor(state, report);
+      const known = state.byReport[key];
+      if (!known || Date.parse(answer?.askedAt) > Date.parse(known.askedAt)) state.byReport[key] = answer;
+    }
+  }
+  return state;
+}
+
 // Atomic, via the same helper every tracker writer uses. A plain writeFileSync
 // truncates before it writes, so an interrupt — Ctrl-C, a full disk, a crash —
 // leaves a half-written file. That file then fails to parse, which is exactly
@@ -182,11 +202,12 @@ function stateKeyFor(state, report) {
   return id in byReport ? id : matches[0];
 }
 
-async function recordDecision(statePath, report, status) {
+async function recordDecision(statePaths, report, status) {
+  const [statePath] = statePaths;
   mkdirSync(dirname(statePath), { recursive: true });
   const lock = await acquireTrackerLock(`${statePath}.lock`, { tracker: statePath });
   try {
-    const state = loadState(statePath);
+    const state = loadStates(statePaths);
     const key = stateKeyFor(state, report);
     if (status === 'drafted' && state.byReport[key]?.status === 'never') return;
     state.byReport[key] = { status, askedAt: new Date().toISOString() };
@@ -456,10 +477,11 @@ async function main() {
   const root = givenRoot || resolveWorkspaceRoot(resolveTrackerPath(getCareerOpsRoot()));
   const trackerPath = resolveTrackerPath(root);
   // An answer already saved beside a linked tracker stays in use (savedDataPath).
-  const statePath = givenRoot ? join(root, 'data', STATE_FILE) : savedDataPath(trackerPath, STATE_FILE);
+  const statePaths = givenRoot ? [join(root, 'data', STATE_FILE)]
+    : [...new Set([savedDataPath(trackerPath, STATE_FILE), ...dataDirsFor(trackerPath).map((dir) => join(dir, STATE_FILE))])];
   const tracker = existsSync(trackerPath) ? readFileSync(trackerPath, 'utf8') : '';
   const hires = hiredRows(tracker);
-  const state = loadState(statePath);
+  const state = loadStates(statePaths);
 
   if (hasFlag(args, '--status')) {
     // For the agent's post-update moment: which hires were never asked, and
@@ -491,7 +513,7 @@ async function main() {
   const mark = flagValue(args, '--mark');
   if (mark) {
     if (!['shared', 'later', 'never'].includes(mark)) { console.error(`--mark must be shared|later|never.\n\n${USAGE}`); process.exitCode = 1; return; }
-    await recordDecision(statePath, hire.report, mark);
+    await recordDecision(statePaths, hire.report, mark);
     console.log(`report #${hire.report} marked "${mark}"${mark === 'never' ? ' — this hire will never be brought up again' : ''}.`);
     return;
   }
@@ -539,7 +561,7 @@ async function main() {
 
   if (hasFlag(args, '--dry-run')) return;
 
-  await recordDecision(statePath, hire.report, 'drafted');
+  await recordDecision(statePaths, hire.report, 'drafted');
 
   if (hasFlag(args, '--open')) {
     if (!openInBrowser(url)) console.log('(could not open a browser here — copy the URL above)');

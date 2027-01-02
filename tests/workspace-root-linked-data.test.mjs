@@ -172,6 +172,7 @@ function probe(settings, cwd) {
     'console.log(JSON.stringify({',
     '  tracker,',
     '  root: u.resolveWorkspaceRoot(tracker),',
+    '  forChild: p.trackerPathForChild(tracker),',
     '  pdfIndex: u.resolvePdfIndexPath(tracker),',
     '  firstMerge: u.resolveWorkspaceRoot(p.canonicalizeTrackerPath(p.resolveTrackerPathForWrite(p.getDataRoot()))),',
     '}));',
@@ -262,6 +263,15 @@ for (const shape of Object.keys(SHAPES)) {
     const r = run([join(ROOT, 'followup-cadence.mjs'), '--json'], { CAREER_OPS_ROOT: ws }, ws);
     assert.equal(r.status, 0, said(r));
     assert.ok(r.stdout.includes(`"reportPath": "${REPORT}"`), said(r));
+  });
+}
+
+for (const shape of Object.keys(SHAPES)) {
+  check(`${SHAPES[shape]}: a script started by another one uses the same workspace`, shape, ({ ws, trackerFile }) => {
+    const { forChild } = probe({ CAREER_OPS_ROOT: ws }, ws);
+    const child = probe({ CAREER_OPS_ROOT: ws, CAREER_OPS_TRACKER: forChild }, ws);
+    assert.equal(child.tracker, trackerFile);
+    assert.equal(child.root, ws);
   });
 }
 
@@ -360,6 +370,13 @@ for (const shape of LINKED) {
     assert.equal(existsSync(join(ws, 'data', '.hired-share-state.json')), false, 'and not split over two files');
   });
 
+  check(`${label}: a "never ask again" in either of two files holds`, shape, ({ box, ws, trackerFile }) => {
+    hire(trackerFile);
+    saveBeside(box, '.hired-share-state.json', JSON.stringify({ byReport: { 12: { status: 'later', askedAt: '2026-09-01T00:00:00.000Z' } } }));
+    writeFileSync(join(ws, 'data', '.hired-share-state.json'), NEVER);
+    assert.deepEqual(JSON.parse(hiredShare(ws, '--status')).askable, []);
+  });
+
   check(`${label}: a first answer is saved in the workspace's own data/`, shape, ({ ws, trackerFile }) => {
     hire(trackerFile);
     hiredShare(ws, '--report', '12', '--mark', 'never');
@@ -411,6 +428,7 @@ for (const shape of LINKED) {
     const got = probe({ CAREER_OPS_ROOT: ws, CAREER_OPS_TRACKER: trackerFile }, ws);
     assert.equal(got.root, store);
     assert.equal(got.pdfIndex, join(store, 'data', 'pdf-index.tsv'));
+    assert.equal(got.forChild, trackerFile);
   });
 
   check(`${SHAPES[shape]}: outcome folders that cannot be read stop the outcome`, shape, ({ box, ws }) => {

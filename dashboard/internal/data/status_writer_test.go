@@ -424,3 +424,32 @@ func TestDashboardStatusDetachesJDArchive(t *testing.T) {
 		t.Fatalf("status writer must pass --detach-jd-archive, got %s", argv)
 	}
 }
+
+// set-status.mjs works the workspace out from the tracker it is given. Given
+// the real path of a linked one, it looked for the report beside that file.
+func TestDashboardStatusNamesTheTrackerAsConfigured(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the node stand-in is a shell script")
+	}
+	t.Setenv("CAREER_OPS_TRACKER", "")
+	root, store, bin := t.TempDir(), t.TempDir(), t.TempDir()
+	writeStatusTarget(t, filepath.Join(store, "applications.md"), statusTargetHeader+statusTargetRow)
+	if err := os.Symlink(store, filepath.Join(root, "data")); err != nil {
+		t.Fatal(err)
+	}
+	seen := filepath.Join(bin, "seen")
+	t.Setenv("SEEN", seen)
+	stand := "#!/bin/sh\nprintf %s \"$CAREER_OPS_TRACKER\" > \"$SEEN\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte(stand), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	_ = UpdateApplicationStatus(root, model.CareerApplication{ReportNumber: "7"}, "Interview")
+	got, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, "data", "applications.md"); string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}

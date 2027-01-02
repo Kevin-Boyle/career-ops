@@ -21,7 +21,7 @@ import { matchCandidates, classifyReply } from './reply-matcher.mjs';
 import { resolveColumns, parseTrackerRow, trackerRowIdentity } from './tracker-parse.mjs';
 import { resolveTrackerPath, loadCanonicalStates } from './tracker-utils.mjs';
 import { readReplyProposals, hasProposalReceipt } from './lib/reply-proposals.mjs';
-import { getCareerOpsRoot } from './path-resolver.mjs';
+import { getCareerOpsRoot, trackerPathForChild } from './path-resolver.mjs';
 import { validateFlags } from './lib/cli-flags.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 import { parseFollowups } from './followup-cadence.mjs';
@@ -269,7 +269,7 @@ function runSetStatus(args) {
   try {
     const output = execFileSync(process.execPath, [path.join(CODE_ROOT, 'set-status.mjs'), ...args, '--json'], {
       encoding: 'utf8',
-      env: { ...process.env, CAREER_OPS_ROOT: DATA_ROOT, CAREER_OPS_TRACKER: APPS_FILE },
+      env: { ...process.env, CAREER_OPS_ROOT: DATA_ROOT, CAREER_OPS_TRACKER: trackerPathForChild(APPS_FILE) },
       // stdout is the JSON result. stderr is passed through: it carries what
       // the hooks have to tell the user directly, such as another session
       // already working this row, or a failed JD archive.
@@ -535,7 +535,7 @@ async function main() {
         const stdio = DEBUG ? ['ignore', 'ignore', 'inherit'] : 'ignore';
         execFileSync(process.execPath, [path.join(CODE_ROOT, 'tracker.mjs'), 'sync'], {
           stdio,
-          env: { ...process.env, CAREER_OPS_ROOT: DATA_ROOT, CAREER_OPS_TRACKER: APPS_FILE },
+          env: { ...process.env, CAREER_OPS_ROOT: DATA_ROOT, CAREER_OPS_TRACKER: trackerPathForChild(APPS_FILE) },
         });
         console.log('Synced database index (applications.db).');
       } catch (e) {
